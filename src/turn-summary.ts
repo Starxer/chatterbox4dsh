@@ -35,6 +35,14 @@ import type { Translations } from './i18n.ts'
 import type { TurnStats } from './feishu-streaming.ts'
 import { formatDuration, formatTokenCount } from './format.ts'
 import { renderDeliverableElements, type DeliverRow } from './feishu-deliver.ts'
+import type { TurnCost } from './turn-cost.ts'
+
+/** Render only amounts, never account data or raw billing rows. */
+export function turnCostText(t: Translations, cost: TurnCost): string {
+  if (cost.kind === 'plan') return t.turnCostPlanEquivalent(cost.amount)
+  const api = t.turnCostEstimate(cost.amount)
+  return cost.kind === 'mixed' ? `${api} · ${t.turnCostMixedEquivalent(cost.planAmount)}` : api
+}
 
 /** Everything the compact summary can state; every field is optional. */
 export interface CompletionFacts {
@@ -78,7 +86,7 @@ function shortModel(model: string): string {
  *
  * @param t - current translations.
  * @param facts - what the turn produced.
- * @returns zero to two lines; EMPTY when the turn left nothing to report, in
+ * @returns zero to three lines; EMPTY when the turn left nothing to report, in
  *          which case the caller keeps whatever footer the card already had.
  */
 export function compactCompletionLines(t: Translations, facts: CompletionFacts): string[] {
@@ -114,6 +122,7 @@ export function compactCompletionLines(t: Translations, facts: CompletionFacts):
     second.push(`📊 ${formatTokenCount(facts.lastInputTokens)}/${formatTokenCount(facts.contextWindow)} (${pct}%)`)
   }
   if (second.length > 0) lines.push(second.join(' · '))
+  if (stats?.cost !== undefined) lines.push(turnCostText(t, stats.cost))
   return lines
 }
 
@@ -193,6 +202,20 @@ export function appendCardElement(card: object, element: object): object {
   if (body === undefined) return card
   const existing = Array.isArray(body.elements) ? body.elements : []
   return { ...card, body: { ...body, elements: [...existing, element] } }
+}
+
+/** Add cost to a rendered answer's footer without a separate card or write. */
+export function appendTurnCostFooter(card: object, t: Translations, cost: TurnCost): object {
+  const body = (card as { body?: { elements?: Array<{ tag?: string; content?: string; text_size?: string }> } }).body
+  const elements = body?.elements
+  if (elements === undefined) return card
+  const tail = elements.at(-1)
+  const line = turnCostText(t, cost)
+  if (tail?.tag === 'markdown' && tail.text_size === 'notation' && typeof tail.content === 'string'
+      && elements.at(-2)?.tag === 'hr') {
+    return { ...card, body: { ...body, elements: [...elements.slice(0, -1), { ...tail, content: `${tail.content}\n${line}` }] } }
+  }
+  return appendCardElement(appendCardElement(card, { tag: 'hr' }), { tag: 'markdown', content: line, text_size: 'notation' })
 }
 
 /**

@@ -45,6 +45,19 @@ describe('renderFooterCard (Turn Complete)', () => {
     expect(markdownOf(card)).not.toContain('Send behavior while busy')
   })
 
+  it('puts API and Plan values on one final notation line after the metadata', () => {
+    const meta = { model: 'provider/model' }
+    const card = renderFooterCard(t, meta, {
+      ...turnStats,
+      cost: { kind: 'mixed', amount: '¥0.0123', planAmount: '¥0.0456' },
+    }) as any
+    expect(markdownOf(card)).toContain('📦 30 tokens · 📥 10 in · 📤 20 out')
+    expect(card.body.elements.at(-2).content).toBe('🧠 model')
+    expect(card.body.elements.at(-1)).toEqual({
+      tag: 'markdown', text_size: 'notation', content: '💰 Turn cost ≈ ¥0.0123 · Plan ≈ ¥0.0456 (equivalent)',
+    })
+  })
+
   it('returns undefined when there is nothing to render', () => {
     expect(renderFooterCard(t, undefined, undefined)).toBeUndefined()
     expect(renderFooterCard(t, {}, undefined)).toBeUndefined()

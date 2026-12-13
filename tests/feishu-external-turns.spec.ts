@@ -302,7 +302,7 @@ describe('completing a turn that did not start on Feishu', () => {
   it('at compact, posts a minimal completion card when no card carried the answer', async () => {
     // A mirrored turn whose step card never reached Feishu would otherwise end
     // with nothing on screen saying the turn is over.
-    const h = buildHarness({ compact: true, stats: turnStats(), textDelivered: false })
+    const h = buildHarness({ compact: true, stats: turnStats({ cost: { kind: 'plan', amount: '¥0.0345' } }), textDelivered: false })
     h.fire({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
     await flush()
     expect(h.sent).toHaveLength(1)
@@ -315,6 +315,7 @@ describe('completing a turn that did not start on Feishu', () => {
     expect(md).toContain('tokens')
     expect(md).toContain('🧠 m · 💡 high')
     expect(md).toContain('📊 10/1K (1%)')
+    expect(md).toContain(t.turnCostPlanEquivalent('¥0.0345'))
     // The facts the level drops stay dropped.
     expect(md).not.toContain('🧠 LLM')
     expect(md).not.toContain('TTFT')

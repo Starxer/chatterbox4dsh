@@ -18,12 +18,13 @@ import { formatDuration, formatTokenCount } from './format.ts'
 import { conversationKey } from './conversation.ts'
 import { fitImageToLimits } from './image-fit.ts'
 import { assertImageBudget, attachmentMessageText, createPendingAttachments, EMPTY_IMAGE_BUDGET, type ImageBudget } from './pending-attachments.ts'
-import { createSafeChannelLogger } from './log-redact.ts'
+import { createSafeChannelLogger, redactSecrets } from './log-redact.ts'
+import { inboundLog, inboundMessageRef, sdkInboundDiagnostic } from './inbound-diagnostics.ts'
 import { OUTBOUND_TIMEOUT_MS, withLinkTimeout, withTimeout } from './outbound-timeout.ts'
 import { interleaveTargetOfSend, type InterleaveTarget } from './card-interleave.ts'
 import type { CardImageHydrator } from './card-images.ts'
 import { hasDeliverables, renderDeliverableElements, type DeliverChat, type DeliverPlan, type DeliverPlanInput, type DeliverRow } from './feishu-deliver.ts'
-import { appendCompletionFooter, renderDeliveryCard } from './turn-summary.ts'
+import { appendCompletionFooter, appendTurnCostFooter, renderDeliveryCard, turnCostText } from './turn-summary.ts'
 import { mergeProducedArtifacts, producedArtifacts } from './produced-files.ts'
 
 // Re-exported for callers that historically reached the sniffer through this
@@ -479,12 +480,14 @@ export async function startChannel(
     transport: 'websocket',
     domain: config.domain === 'lark' ? Domain.Lark : Domain.Feishu,
     source: 'dsh-feishu',
-    loggerLevel: LoggerLevel.info,
+    // The SDK's transport and silent-drop markers are DEBUG; the logger
+    // discards everything at that level except metadata-only diagnostics.
+    loggerLevel: LoggerLevel.debug,
     // The SDK's own logger dumps the whole axios error on a failed request,
     // and that error carries the token request body — app_secret in clear text.
     // Ours reduces errors to message + stack and scrubs known secrets (key
     // pitfall 29, secondary finding).
-    logger: createSafeChannelLogger([config.appSecret]),
+    logger: createSafeChannelLogger([config.appSecret], sdkInboundDiagnostic),
     // 8 s, not the SDK's 15: a failed handshake blocks the whole channel, and
     // the retry backoff only starts after it times out. Halving it makes a
     // transient boot-time hiccup recover in ~10 s instead of ~50 (2026-11-20).
@@ -601,7 +604,15 @@ export async function startChannel(
    * topic coordinates, no second implementation.
    */
   const handleInbound = async (message: NormalizedMessage): Promise<void> => {
-      if (stopped) return
+      const enteredAt = performance.now()
+      const ref = inboundMessageRef(message.messageId)
+      const record = (stage: string, detail = ''): void => {
+        inboundLog(stage, `ref=${ref} elapsed_ms=${Math.round(performance.now() - enteredAt)}${detail === '' ? '' : ' ' + detail}`)
+      }
+      if (stopped) { record('ignored', 'reason=channel-stopped'); return }
+      const age = typeof message.createTime === 'number' && Number.isFinite(message.createTime) && message.createTime > 0
+        ? Math.max(0, Math.round(Date.now() - message.createTime)) : '-'
+      record(replaying ? 'replay-handler' : 'handler', `message_age_ms=${age}`)
       // Inbound liveness for the half-open-socket watchdog. Feeding it here
       // keeps exactly one `channel.on('message')` subscriber alive: the SDK's
       // channel keeps one handler per event and a later `on('message')` would
@@ -645,7 +656,6 @@ export async function startChannel(
         // non-root topic message with `reply_in_thread` does not reliably land in
         // the topic. Root messages (no root_id) reply to themselves.
         const replyToId = message.rootId ?? message.messageId
-        console.log(`dsh-feishu: [msg] chatId=${message.chatId} threadId=${message.threadId ?? '-'} rootId=${message.rootId ?? '-'} replyInThread=${replyInThread} replyTo=${replyToId}`)
         // Remember the topic's root for EVERY inbound message — slash commands
         // included, before they can return early. A WebUI-driven turn has no
         // inbound message of its own, so this persisted map is the only thing
@@ -660,9 +670,12 @@ export async function startChannel(
         }
         if (config.reactEmoji !== '') {
           try {
-            await channel.addReaction(message.messageId, config.reactEmoji)
-          } catch (error: unknown) {
-            logger.warn(`dsh-feishu: reaction failed: ${error instanceof Error ? error.message : String(error)}`)
+            // A cosmetic acknowledgement must not hold the SDK's per-chat
+            // queue behind an HTTP request that never settles.
+            await withLinkTimeout(channel.addReaction(message.messageId, config.reactEmoji), 'inbound acknowledgement reaction', 3_000)
+          } catch {
+            record('reaction-failed')
+            logger.warn('dsh-feishu: reaction failed; continuing without acknowledgement')
           }
         }
         // Slash commands bypass the agent loop entirely; the registered
@@ -672,6 +685,7 @@ export async function startChannel(
           try {
             const commandResult = await slashCommand(message)
             if (commandResult !== undefined) {
+              record('command-handled')
               if (commandResult.kind === 'consumed') {
                 // The handler already sent its response directly (e.g. a V2
                 // card instance via cardkit). Do not send a follow-up and do
@@ -686,6 +700,7 @@ export async function startChannel(
               return
             }
           } catch (error: unknown) {
+            record('command-failed')
             logError(`dsh-feishu: slash command failed: ${error instanceof Error ? error.message : String(error)}`)
             await sendOutbound(message.chatId, { text: `命令执行出错：${errorText(error, config.errorMessage)}` }, {
               replyTo: replyToId,
@@ -812,7 +827,7 @@ export async function startChannel(
           // Only successful durable refs enter the draft. Resource placeholders
           // are metadata, not a human instruction to start an Agent turn.
           const needsOnboarding = await (onboarding?.needsOnboarding(message) ?? bridge.needsOnboarding(message))
-          if (!bindingStillCurrent()) return
+          if (!bindingStillCurrent()) { record('ignored', 'reason=binding-changed'); return }
           checkDraftBudget()
           pending.stash(message, {
             message: inboundMessage, budget: imageBudget,
@@ -820,6 +835,7 @@ export async function startChannel(
             replyTo: replyToId,
             ...(needsOnboarding && startingEpoch === (bindingEpochs.get(key) ?? 0) ? {} : { sessionId: bridge.resolveSessionIdFor(message) }),
           })
+          record('attachment-staged')
           return
         }
         try {
@@ -841,6 +857,7 @@ export async function startChannel(
                 })
               }
               await onboarding.sendOnboardingCard(message)
+              record('onboarding-sent')
               return
             }
           }
@@ -851,7 +868,7 @@ export async function startChannel(
           const chatId = message.chatId
           const chatType = message.chatType
           const threadId = message.threadId
-          if (!bindingStillCurrent()) return
+          if (!bindingStillCurrent()) { record('ignored', 'reason=binding-changed'); return }
           checkDraftBudget()
           const currentAddition = resources.length === 0 ? undefined : {
             message: { ...inboundMessage, content: inboundMessage.content.replace(message.content, '').trim() },
@@ -887,12 +904,17 @@ export async function startChannel(
             if (stopped) return
             bridge.clearPendingTurn?.(key)
           }
+          record('dispatch')
           void bridge.reply(inboundMessage, {
-            onAccepted: () => { accepted = true; restoreDraft?.accept(); suspended = undefined },
+            onAccepted: () => {
+              record('accepted')
+              accepted = true; restoreDraft?.accept(); suspended = undefined
+            },
             // Plain-text acknowledgement when the agent is busy: steer injects
             // into the running turn, queue waits for it. Deliberately a text
             // message, not a card — it is transient feedback, not a result.
             onBusy: (mode) => {
+              record(mode === 'steer' ? 'steered' : 'queued')
               const t = getTranslations?.() ?? translationsFor('zh')
               const notice = mode === 'steer' ? t.busySteeredNotice : t.busyQueuedNotice
               void sendOutbound(chatId, { text: notice }, {
@@ -903,6 +925,7 @@ export async function startChannel(
               })
             },
           }).then(async (text) => {
+            record(text === undefined ? 'no-separate-reply' : 'reply-ready')
             settlePendingTurn()
             // The channel is stopping (a restart landed while this turn was
             // finishing): posting cards now can only duplicate what is already on
@@ -927,6 +950,7 @@ export async function startChannel(
             // reading it earlier would miss that correction (key pitfall 29).
             const turnStats = await flushed?.(sessionId)
             const intermediateSent = bridge.consumeIntermediateSent(sessionId)
+            record('reply-route', intermediateSent ? 'route=streamed' : 'route=fallback')
             // What this turn produced without declaring it through `present`
             // (TODO O3). `off` keeps the pre-2026-10-11 silence; `summary` only
             // announces the count; `delivery` also folds the artifact-shaped files
@@ -1032,14 +1056,17 @@ export async function startChannel(
               // tok/s line like every other assistant card.
               const tps = turnTokensPerSecond(turnStats)
               const cards = renderReplyCards(text, tps === undefined ? meta : { ...meta, tokensPerSecond: tps })
-              // The compact summary rides the LAST reply card, so a turn whose
-              // step card never reached Feishu still ends with the same footer a
-              // normal compact turn shows.
-              const posted = compactView
-                ? cards.map((card, i) => i === cards.length - 1
-                    ? appendCompletionFooter(card, getTranslations?.() ?? translationsFor('zh'), completionFacts)
-                    : card)
-                : cards
+              // The summary rides the LAST reply card. Detailed fallback
+              // normally posts no Turn Complete card unless there are files;
+              // never create that card just for cost.
+              const tr = getTranslations?.() ?? translationsFor('zh')
+              const cost = turnStats?.cost
+              const posted = cards.map((card, i) => {
+                if (i !== cards.length - 1) return card
+                if (compactView) return appendCompletionFooter(card, tr, completionFacts)
+                return cost !== undefined && !hasDeliverables(deliverPlan)
+                  ? appendTurnCostFooter(card, tr, cost) : card
+              })
               if (answerOnCard?.(sessionId, text) === true) {
                 // The step card already renders this exact answer; posting the
                 // fallback too would duplicate it (2026-10-30: two identical
@@ -1079,6 +1106,7 @@ export async function startChannel(
               }
             }
           }).catch((error: unknown) => {
+            record(error instanceof TurnDroppedError ? 'turn-dropped' : stopped ? 'channel-stopped' : accepted ? 'reply-failed' : 'dispatch-failed')
             if (!accepted && !(error instanceof TurnDroppedError) && bindingStillCurrent()) restoreDraft?.restore()
             else restoreDraft?.accept()
             if (error instanceof TurnDroppedError) {
@@ -1102,6 +1130,7 @@ export async function startChannel(
           })
         } catch (error: unknown) {
           // Synchronous errors from bridge.reply() setup (rare)
+          record('dispatch-failed')
           if (bindingStillCurrent()) suspended?.restore()
           else suspended?.accept()
           logError(`dsh-feishu: message dispatch failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -1120,11 +1149,26 @@ export async function startChannel(
         if (resources.length > 0 || noticeWasArmed) pending.resume(message)
       }
   }
+  let reconnectAt: number | undefined
   const unsubscribers = [
     channel.on('message', handleInbound),
-    channel.on('reconnecting', () => { logger.warn('dsh-feishu: WebSocket reconnecting') }),
-    channel.on('reconnected', () => { logger.info('dsh-feishu: WebSocket reconnected') }),
-    channel.on('error', (error) => { logError(`dsh-feishu: channel error: ${String(error)}`) }),
+    channel.on('reject', ({ messageId, reason }) => {
+      const safeReason = ['group_not_allowed', 'sender_not_allowed', 'no_mention', 'dm_disabled', 'mention_all_blocked'].includes(reason)
+        ? reason : 'unknown'
+      inboundLog('sdk-rejected', `ref=${inboundMessageRef(messageId)} reason=${safeReason}`)
+    }),
+    channel.on('reconnecting', () => {
+      reconnectAt ??= performance.now()
+      inboundLog('reconnecting')
+    }),
+    channel.on('reconnected', () => {
+      inboundLog('reconnected', `elapsed_ms=${reconnectAt === undefined ? '-' : Math.round(performance.now() - reconnectAt)}`)
+      reconnectAt = undefined
+    }),
+    channel.on('error', (error) => {
+      const reason = error instanceof Error ? error.message : 'connection failure'
+      logError(`dsh-feishu: channel error: ${redactSecrets(reason, [config.appSecret])}`)
+    }),
   ]
   try {
     await channel.connect()
@@ -1574,6 +1618,10 @@ export function renderFooterCard(
     const line2 = metaParts.slice(2).join(' · ')
     const metaContent = [line1, line2].filter(Boolean).join('\n')
     elements.push({ tag: 'markdown', content: metaContent, text_size: 'notation' })
+  }
+
+  if (turnStats?.cost !== undefined) {
+    elements.push({ tag: 'markdown', content: turnCostText(t, turnStats.cost), text_size: 'notation' })
   }
 
   return {

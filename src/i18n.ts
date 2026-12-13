@@ -540,6 +540,9 @@ export interface Translations {
    * are listed by the delivery rows above instead.
    */
   turnProducedLine: (count: number) => string
+  turnCostEstimate: (amount: string) => string
+  turnCostPlanEquivalent: (amount: string) => string
+  turnCostMixedEquivalent: (amount: string) => string
   /** Hint line above rows the operator can send with a tap. */
   deliverTapHint: string
   /** Suffix on a clickable row: tapping opens a confirmation. */
@@ -975,6 +978,9 @@ export interface Translations {
   teamBoardTitle: string
   teamBoardSummary: (tasks: number, active: number, members: number) => string
   teamBoardMembersHeader: string
+  teamBoardIdleOthers: (count: number) => string
+  teamBoardNobodyRunning: string
+  teamMemberInactiveWithTasks: string
   teamBoardTasksHeader: (total: number) => string
   teamBoardEmpty: string
   teamBoardMore: (count: number) => string
@@ -986,6 +992,7 @@ export interface Translations {
   /** Role tag after the Lead's name (`（Lead）` in CJK, ` (Lead)` in Latin). */
   teamBoardLeadTag: string
   teamBoardUnowned: string
+  teamBoardUnknownOwner: string
   teamBoardBlockedNote: string
   teamMemberRunning: string
   teamMemberInactive: string
@@ -1409,6 +1416,9 @@ export const zh = {
   deliverablesCardTitle: '📦 交付文件',
   deliverablesMore: (count: number) => `_…另有 ${count} 个未显示（可以让模型用 \`feishu_send_file\` 单独发）_`,
   turnProducedLine: (count: number) => `📦 本回合新生成 ${count} 个文件`,
+  turnCostEstimate: amount => `💰 本轮费用 ≈ ${amount}`,
+  turnCostPlanEquivalent: amount => `💰 本轮费用 · Plan ≈ ${amount}（等值）`,
+  turnCostMixedEquivalent: amount => `Plan ≈ ${amount}（等值）`,
   deliverTapHint: '_标着「点击发送」的文件点一下即可发送，发送前还会再确认一次。_',
   deliverTapToSend: '点击发送',
   deliverAutoSent: '自动投递',
@@ -1753,7 +1763,10 @@ export const zh = {
   // Agent Teams board (feishu-team.ts)
   teamBoardTitle: '🤝 智能体团队',
   teamBoardSummary: (tasks, active, members) => `共享任务 ${tasks} · 进行中 ${active} · 成员 ${members}`,
-  teamBoardMembersHeader: '**成员**',
+  teamBoardMembersHeader: '**当前协作**',
+  teamBoardIdleOthers: count => `另有 ${count} 位空闲队友 · 用 \`/subagents\` 查看子代理`,
+  teamBoardNobodyRunning: '当前无队友运行',
+  teamMemberInactiveWithTasks: '空闲 · 有待办',
   teamBoardTasksHeader: total => `**共享任务**（${total}）`,
   teamBoardEmpty: '暂无共享任务（Agent 可以在对话中创建）',
   teamBoardMore: count => `… 另有 ${count} 个任务未列出`,
@@ -1764,6 +1777,7 @@ export const zh = {
   teamBoardColDependencies: '依赖',
   teamBoardLeadTag: '（Lead）',
   teamBoardUnowned: '未分配',
+  teamBoardUnknownOwner: '已分配（未识别）',
   teamBoardBlockedNote: '被依赖阻塞',
   teamMemberRunning: '运行中',
   teamMemberInactive: '未运行',
@@ -2065,6 +2079,9 @@ export const en: Translations = {
   deliverablesCardTitle: '📦 Deliverables',
   deliverablesMore: (count: number) => `_…and ${count} more (not shown; ask the model to send one with \`feishu_send_file\`)_`,
   turnProducedLine: (count: number) => `📦 ${count} file(s) produced this turn`,
+  turnCostEstimate: amount => `💰 Turn cost ≈ ${amount}`,
+  turnCostPlanEquivalent: amount => `💰 Turn cost · Plan ≈ ${amount} (equivalent)`,
+  turnCostMixedEquivalent: amount => `Plan ≈ ${amount} (equivalent)`,
   deliverTapHint: '_Files marked "tap to send" go out with one tap, after a confirmation._',
   deliverTapToSend: 'tap to send',
   deliverAutoSent: 'auto-delivery',
@@ -2408,7 +2425,10 @@ export const en: Translations = {
   // Agent Teams board (feishu-team.ts)
   teamBoardTitle: '🤝 Agent team',
   teamBoardSummary: (tasks, active, members) => `Shared tasks ${tasks} · in progress ${active} · members ${members}`,
-  teamBoardMembersHeader: '**Members**',
+  teamBoardMembersHeader: '**Current collaborators**',
+  teamBoardIdleOthers: count => `${count} other idle teammate${count === 1 ? '' : 's'} · Use \`/subagents\` for details`,
+  teamBoardNobodyRunning: 'No teammates currently running',
+  teamMemberInactiveWithTasks: 'Idle · has open tasks',
   teamBoardTasksHeader: total => `**Shared tasks** (${total})`,
   teamBoardEmpty: 'No shared tasks yet (the agent can create them through the conversation)',
   teamBoardMore: count => `… ${count} more task${count === 1 ? '' : 's'} not shown`,
@@ -2419,6 +2439,7 @@ export const en: Translations = {
   teamBoardColDependencies: 'Blocked by',
   teamBoardLeadTag: ' (Lead)',
   teamBoardUnowned: 'Unowned',
+  teamBoardUnknownOwner: 'Assigned (unknown)',
   teamBoardBlockedNote: 'blocked by dependencies',
   teamMemberRunning: 'Running',
   teamMemberInactive: 'Inactive',

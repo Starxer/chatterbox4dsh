@@ -1171,7 +1171,7 @@ interface CardEntry {
    * process card plus a separate answer card. Set only through
    * `finish(..., answerCard)`; once set it wins over the process render.
    */
-  answer?: object
+  answer?: object | Promise<object>
   /**
    * Whether the LAST write reached Feishu. `writeNow` clears it in flight and
    * sets it on success/failure; `finish` reports it so the caller can withdraw
@@ -1308,11 +1308,12 @@ export interface ProgressCardsHandle {
    *
    * @param answerCard - a pure-answer turn renders THIS card instead of the
    *                     process view: the card on screen becomes the answer.
-   *                     The caller has already hydrated it.
+   *                     Pass a bounded payload promise to claim the card now
+   *                     even if the optional turn estimate is still pending.
    * @returns whether the last write reached Feishu (false withdraws the caller's
    *          optimistic delivery note, so the fallback reply still goes out).
    */
-  finish(sessionId: string, at: number, failedTurn: boolean, answerCard?: object): Promise<boolean>
+  finish(sessionId: string, at: number, failedTurn: boolean, answerCard?: object | Promise<object>): Promise<boolean>
   /** Dispose: no late event may re-open a card. */
   stop(): void
 }
@@ -1491,7 +1492,8 @@ export function createProgressCards(deps: ProgressCardsDeps): ProgressCardsHandl
     entry.lastWriteOk = false
     entry.chain = entry.chain.then(async () => {
       if (entry.dead) return
-      const card = await prepare(entry.answer ?? renderCard(entry.facts), entry.sessionId)
+      const answer = entry.answer
+      const card = await prepare(answer instanceof Promise ? await answer : answer ?? renderCard(entry.facts), entry.sessionId)
       const cardId = await entry.cardId
       const messageId = await entry.messageId
       // CardKit instance first: its update API has no edit cap, unlike
@@ -2093,7 +2095,7 @@ export function createProgressCards(deps: ProgressCardsDeps): ProgressCardsHandl
     }
   }
 
-  const finish = async (sessionId: string, at: number, failedTurn: boolean, answerCard?: object): Promise<boolean> => {
+  const finish = async (sessionId: string, at: number, failedTurn: boolean, answerCard?: object | Promise<object>): Promise<boolean> => {
     if (stopped) return false
     const turn = turns.get(sessionId)
     turns.delete(sessionId)

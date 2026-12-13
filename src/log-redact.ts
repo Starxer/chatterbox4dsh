@@ -149,7 +149,10 @@ export const redactSecrets = (text: string, secrets: readonly string[]): string 
 }
 
 /** Build a logger that scrubs `secrets` from everything the SDK prints. */
-export const createSafeChannelLogger = (secrets: readonly string[]): SafeChannelLogger => {
+export const createSafeChannelLogger = (
+  secrets: readonly string[],
+  debugDiagnostic?: (args: readonly unknown[]) => void,
+): SafeChannelLogger => {
   const emit = (
     sink: (...args: unknown[]) => void,
     level: string,
@@ -161,7 +164,9 @@ export const createSafeChannelLogger = (secrets: readonly string[]): SafeChannel
     error: (...msg) => emit(console.log, 'error', msg),
     warn: (...msg) => emit(console.warn, 'warn', msg),
     info: (...msg) => emit(console.info, 'info', msg),
-    debug: (...msg) => emit(console.debug, 'debug', msg),
-    trace: (...msg) => emit(console.trace, 'trace', msg),
+    // At DEBUG the SDK passes raw message bodies and ticketed WebSocket URLs.
+    // Route only allowlisted diagnostics; never pass these args to renderArg.
+    debug: (...msg) => { debugDiagnostic?.(msg) },
+    trace: () => {},
   }
 }

@@ -39,6 +39,7 @@ import { startFeishuJobs, type DetachedJobNotice, type JobsServiceLike } from '.
 import { startFeishuSubagents, type SubagentPanelHandle } from './feishu-subagents.ts'
 import { startFeishuTeam, type FeishuTeamHandle, type TeamAgentReader, type TeamProjectionReader } from './feishu-team.ts'
 import { startFeishuStreaming } from './feishu-streaming.ts'
+import { createTurnCostReader } from './turn-cost.ts'
 import { installFeishuSurfacePrompt } from './feishu-surface.ts'
 import { startFeishuExternalTurns } from './feishu-external-turns.ts'
 import { sendStartupNoticeOnce } from './feishu-startup-notice.ts'
@@ -966,8 +967,8 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
     lastConnectedAt = Date.now()
     // Proof of inbound life: any delivered message or card tap means the socket
     // is still being fed. A half-open socket draws nothing here, which is the
-    // signal `halfOpenRebuildDue` looks for (the SDK's own ping watchdog only
-    // arms after the server pings, and never fires if that side went quiet).
+    // signal `halfOpenRebuildDue` looks for. The SDK's ping watchdog checks
+    // socket frames, which is a different signal from business-event delivery.
     //
     // ⚠️ Do NOT subscribe to `message`/`cardAction` here. The SDK's `channel`
     // keeps exactly ONE handler per event and a later `on(...)` REPLACES the
@@ -995,8 +996,8 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
   }
   // Half-open detector. A socket can stay ESTABLISHED while Feishu stops pushing
   // events — a TCP-only proxy silently cuts the stream, no FIN/RST arrives, and
-  // neither the SDK's reconnect nor its ping watchdog notices (the watchdog only
-  // arms after the SERVER pings, and that side is exactly what went quiet).
+  // the SDK might not report a close or a missed pong. Its client pings
+  // verify frames can flow, not that business events are being delivered.
   // The operator's 2026-11-20 report had 4.5 minutes of that: three ESTABLISHED
   // sockets, `curl` fine, not one inbound event. Rebuild the channel when
   // outbound was active recently but inbound has been silent for minutes.
@@ -1012,8 +1013,9 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
     if (hasActiveTurn?.() === true) return
     if (!halfOpenRebuildDue({ now, lastInboundAt, lastOutboundAt, lastRebuildAt, lastConnectedAt })) return
     lastRebuildAt = now
-    const silent = lastInboundAt === 0 ? 'no inbound event yet' : `inbound silent for ${Math.round((now - lastInboundAt) / 1000)}s`
-    console.warn(`dsh-feishu: ${silent} while outbound was active; rebuilding the channel (half-open socket)`)
+    const silent = lastInboundAt === 0 ? 'no admitted inbound event yet' : `admitted inbound silent for ${Math.round((now - lastInboundAt) / 1000)}s`
+    const socket = runtime.status().inbound?.state ?? 'unavailable'
+    console.warn(`dsh-feishu: ${silent}; last outbound attempt ${Math.round((now - lastOutboundAt) / 1000)}s ago; socket=${socket}; rebuilding the channel (suspected half-open)`)
     void runtime.restartChannel('inbound silent after recent outbound activity')
   }, 60_000)
   ;(livenessTimer as { unref?: () => void }).unref?.()
@@ -1232,6 +1234,9 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
     }
     const streamingResult = startFeishuStreaming({
       ctx,
+      // Look up the optional Host service each turn; never require or import
+      // the cost plugin (it can be installed or disabled independently).
+      readTurnCost: createTurnCostReader(() => ctx.get('costMeter')),
       channel: cardChannel,
       bridgeHolder,
       logger: ctx.logger('dsh-feishu'),

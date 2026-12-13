@@ -1,7 +1,7 @@
 # 项目文档 / Documentation
 
-> 当前文档基线：仓库主线（含尚未发版的改动），npm 最近发布 `0.4.2`；本机部署运行 DSH `0.2.2-rc.5`，已完成构建、插件加载与飞书收发的基本验证，不是全功能/全平台认证。依赖范围保留 `^0.2.0-rc.1`。更早的 `0.2.0` 是快照，不代表当前能力。
-> Current baseline: repository main (including unreleased changes); the latest npm publish is `0.4.2`; the local deployment runs DSH `0.2.2-rc.5` with basic build, plugin-load and Feishu send/receive verification, not full feature or platform certification. Dependency ranges retain `^0.2.0-rc.1`. The earlier `0.2.0` is a snapshot, not current capabilities.
+> `0.5.x` 维护线以 DSH `0.2.2-rc.5` 为验证基线，保留独立飞书通道，不依赖实验性 IM。未验证 DSH `0.3.x`；不要将同一机器人同时接入两条通道。
+> The `0.5.x` maintenance line targets DSH `0.2.2-rc.5` with its own Feishu channel. It does not require experimental IM. DSH `0.3.x` is unverified; do not connect one bot to both channels.
 
 ## 按任务阅读 / Start here
 
@@ -20,9 +20,9 @@
 
 ## 当前行为速查 / Current behavior
 
-- **显示档位**：`compact` 在 `step/start` 就发出一张「回合过程卡」（立刻能看见思考中 + 已耗时，不再等首个工具调用），纯回答的回合直接把这张卡改成答案卡（一个回合只有一张卡），有工具活动的回合仍把过程记在这张卡上、答案另发答案卡；`standard` / `detailed` / `verbose` 使用步骤卡。默认 `detailed`。四个 `show*` 开关只能减少档位允许的内容；这是插件的展示配置，不是改写 DSH Web 聊天的展示配置。
-- **简洁档的工具行**：`compactToolRow` 决定过程卡每个工具行显示什么——`tool-description`（默认：模型写的 description 在前，工具行在后）、`tool`（工具名 + 碰到的文件/程序）、`description`（只显示 description，没写就只留工具名、不回退）。`/display` 卡在简洁档多出这一段三选一，并**隐藏当前档位用不到的开关**（简洁档只有「工具调用」，标准档加「思考」），切回高档位自动恢复；文本路径 `/display toolrow tool|both|description`。
-- **简洁过程卡**：可见窗口最多最新 5 步、40 行；更早的内容最多保留 60 行并折叠，**折叠区标题写「更早的 N 步」**（与可见窗口同以「步」计数；以前是「N 行」）。可见区与折叠区均按步分组，标题在引用块外；行内标记未闭合的叙述行会单独成元素。别的卡片插入聊天后，下一件实际活动另起分段，不保证整轮只有一条消息。回合失败时，死在其中的那一步标 `❌ 失败`，并列出它流式生成过、但没真正执行的工具调用（`⚠️ \`edit\` · 未执行`，不计入工具数）。回合结束时收尾卡的标题变成 `✅ 完成 · 总时长`（绿头，无轮/步坐标），正文与 footer 之间一道分隔线，footer 只留 `📦 回合 tokens · ♻️ 命中率`。
+- **显示档位**：`compact` 在 `step/start` 就发出一张「回合过程卡」（立刻能看见思考中 + 已耗时，不再等首个工具调用），纯回答的回合直接把这张卡改成答案卡（一个回合只有一张卡），有工具活动的回合仍把过程记在这张卡上、答案另发答案卡。默认使用 `compact`；`minimal` 有内容才开卡，`detailed` 使用步骤卡并单发完成卡。四个 `show*` 开关只能减少档位允许的内容；这是插件的展示配置，不是改写 DSH Web 聊天的展示配置。
+- **简洁档的工具行**：`compactToolRow` 决定过程卡每个工具行显示什么——`tool-description`（默认：模型写的 description 在前，工具行在后）、`tool`（工具名 + 碰到的文件/程序）、`description`（只显示 description，没写就只留工具名、不回退）。`/display` 卡在简洁档多出这一段三选一，并**隐藏当前档位用不到的开关**，切换档位时自动调整；文本路径 `/display toolrow tool|both|description`。
+- **简洁过程卡**：可见窗口最多最新 5 步、40 行；更早的内容最多保留 60 行并折叠，**折叠区标题写「更早的 N 步」**（与可见窗口同以「步」计数；以前是「N 行」）。可见区与折叠区均按步分组，标题在引用块外；行内标记未闭合的叙述行会单独成元素。别的卡片插入聊天后，下一件实际活动另起分段，不保证整轮只有一条消息。回合失败时，死在其中的那一步标 `❌ 失败`，并列出它流式生成过、但没真正执行的工具调用（`⚠️ \`edit\` · 未执行`，不计入工具数）。回合结束时收尾卡的标题变成 `✅ 完成 · 总时长`（绿头，无轮/步坐标），正文与 footer 之间一道分隔线，页脚显示回合用量与命中率；启用 `dsh-cost-meter` 且计价完整时附本轮费用估算。
 - **压缩摘要**：使用 `22,000` UTF-8 字节的正文预算，超出时写明截断，不再是旧的 200 字上限。折叠不减少卡片 JSON 字节数。
 - **问答**：单选点选即记录，可通过回执返回重答；全部答完后需最终确认才提交给模型。多选通过每选项一个 `checker` 一次提交。
 - **交付**：`present` 媒体内联、白名单文档自动发文件、其他文件点击确认后发送；未 `present` 的产出默认只投递媒体与白名单文档，不列整张源码清单。
@@ -33,7 +33,7 @@
 
 **English:** `compact` opens one turn-progress card at `step/start` and repaints it as the answer for a text-only turn; its folded "earlier" panel counts STEPS (matching the visible window) instead of rows; `compactToolRow` picks what each tool row carries (tool name + what it touched, the model's description first then the tool row, or the description alone with no fallback), and the `/display` card offers that choice only at `compact` while hiding switches the active level cannot use. Four online-document tools read and write Feishu docx files (wiki links resolved); reads return Markdown, the revision and image blocks (optionally downloaded locally), writes accept a `.md` file, embed local images and share created documents, `append`/`replace` require the revision and `replace` refuses blocks Markdown cannot reproduce, comments support whole-document creation only (replying is rejected by Feishu), and rate-limited writes retry. `/permission` renders the host's `permissionPresets.catalog()`, so the experimental Auto review preset appears only while its integration is live (red like Full access, with a confirmation step), and a team board card follows when the experimental Agent Teams plugin forms a team; both are no-ops when those plugins are absent.
 
-**English:** `compact` opens one turn-progress card at `step/start` (the thinking phase and its clock are visible immediately, no longer waiting for the first tool call); a pure-answer turn repaints that same card as the answer (one card per turn), while a turn with tool activity keeps its process record there and posts a separate answer card. The other levels use step cards. `detailed` is the default, and the plugin's four `show*` switches only subtract detail. Progress keeps at most five recent steps / 40 visible rows and 60 folded rows. Compaction summaries have a 22,000-byte UTF-8 budget. Single-select answers are recorded on tap but the batch is submitted only after final confirmation; multi-select uses one checkbox per option. Deliverables are routed by type. Full integration is verified on Linux x64 only.
+**English:** `compact` opens one turn-progress card at `step/start` (the thinking phase and its clock are visible immediately, no longer waiting for the first tool call); a pure-answer turn repaints that same card as the answer (one card per turn), while a turn with tool activity keeps its process record there and posts a separate answer card. `compact` is the default. `minimal` waits for content before opening a card; `detailed` uses step cards and a separate completion card. Turn cost appears only when the optional meter has reliable pricing. Progress keeps at most five recent steps / 40 visible rows and 60 folded rows. Compaction summaries have a 22,000-byte UTF-8 budget. Single-select answers are recorded on tap but the batch is submitted only after final confirmation; multi-select uses one checkbox per option. Deliverables are routed by type. Full integration is verified on Linux x64 only.
 
 ## 设计决策记录 / Design records
 

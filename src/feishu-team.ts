@@ -102,7 +102,9 @@ export interface TeamBoardTask {
   id: string
   subject: string
   status: Exclude<TeamTaskStatus, 'deleted'>
-  /** Resolved owner name; absent while the task is unowned. */
+  /** Durable owner session id, preferred over labels when matching the roster. */
+  ownerId?: string
+  /** Resolved owner name; older projections may only provide this label. */
   ownerName?: string
   blockedBy: string[]
   ready: boolean
@@ -241,6 +243,7 @@ export function parseTeamProjection(
       id,
       subject,
       status,
+      ...typeof task['ownerId'] === 'string' && task['ownerId'] !== '' ? { ownerId: task['ownerId'] } : {},
       ...typeof task['ownerName'] === 'string' && task['ownerName'] !== '' ? { ownerName: task['ownerName'] } : {},
       blockedBy,
       ready: task['ready'] === true,
@@ -391,6 +394,28 @@ function taskStatusLabel(status: TeamBoardTask['status'], t: Translations): stri
   }
 }
 
+/** Keep the full roster for activity tracking, but only name current collaborators. */
+function currentCollaborators(view: TeamBoardView) {
+  const openOwnerIds = new Set<string>()
+  const legacyOwnerNames = new Set<string>()
+  for (const task of view.tasks) {
+    if (task.status === 'completed') continue
+    if (task.ownerId !== undefined) openOwnerIds.add(task.ownerId)
+    else if (task.ownerName !== undefined) legacyOwnerNames.add(task.ownerName)
+  }
+  const lead: TeamBoardMember[] = []
+  const running: TeamBoardMember[] = []
+  const attention: TeamBoardMember[] = []
+  let otherIdle = 0
+  for (const member of view.members) {
+    if (member.role === 'lead') lead.push(member)
+    else if (member.status === 'running') running.push(member)
+    else if (member.status !== 'inactive' || openOwnerIds.has(member.id) || legacyOwnerNames.has(member.name)) attention.push(member)
+    else otherIdle += 1
+  }
+  return { visible: [...lead, ...running, ...attention], running: running.length, otherIdle }
+}
+
 /**
  * Structural fingerprint of one board. Clock-derived cells never enter it, so
  * a timer tick cannot justify a new card; any real change does.
@@ -411,6 +436,7 @@ export function teamBoardSignature(view: TeamBoardView): string {
       task.id,
       task.subject,
       task.status,
+      task.ownerId ?? '',
       task.ownerName ?? '',
       task.blockedBy,
       task.ready ? 1 : 0,
@@ -429,14 +455,18 @@ export function teamBoardSignature(view: TeamBoardView): string {
  */
 export function renderTeamBoardCard(view: TeamBoardView, t: Translations): object {
   const active = view.tasks.filter(task => task.status === 'in_progress').length
-  const memberLines = view.members.map((member) => {
+  const { visible, running, otherIdle } = currentCollaborators(view)
+  const namesById = new Map(view.members.map(member => [member.id, member.name]))
+  const memberLines = visible.map((member) => {
     const icon = member.role === 'lead' ? '👑' : memberStatusIcon(member.status)
     const detail = member.role === 'lead'
       ? t.teamBoardLeadTag
-      : ` · ${memberStatusLabel(member.status, t)}`
+      : ` · ${member.status === 'inactive' ? t.teamMemberInactiveWithTasks : memberStatusLabel(member.status, t)}`
     const error = member.error === undefined ? '' : ` · ${tableCell(member.error, { max: TEAM_TEXT_MAX })}`
     return `${icon} **${tableCell(member.name, { max: 40 })}**${detail}${error}`
   })
+  if (running === 0) memberLines.push(t.teamBoardNobodyRunning)
+  if (otherIdle > 0) memberLines.push(t.teamBoardIdleOthers(otherIdle))
   const elements: object[] = [
     { tag: 'markdown', content: t.teamBoardSummary(view.tasks.length, active, view.members.length) },
     { tag: 'markdown', content: `${t.teamBoardMembersHeader}\n${memberLines.join('\n')}` },
@@ -448,7 +478,7 @@ export function renderTeamBoardCard(view: TeamBoardView, t: Translations): objec
     const rows = shown.map(task => [
       tableCell(`${task.id} ${task.subject}`.trim(), { max: TEAM_SUBJECT_MAX + 8 }),
       `${taskStatusIcon(task.status)} ${taskStatusLabel(task.status, t)}${task.status === 'pending' && !task.ready ? ` · ${t.teamBoardBlockedNote}` : ''}`,
-      tableCell(task.ownerName ?? t.teamBoardUnowned, { max: 24 }),
+      tableCell(task.ownerName ?? (task.ownerId === undefined ? t.teamBoardUnowned : namesById.get(task.ownerId) ?? t.teamBoardUnknownOwner), { max: 24 }),
       tableCell(task.blockedBy.length === 0 ? '—' : task.blockedBy.join(', '), { max: 32 }),
     ])
     elements.push({

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.5.1 (2026-12-13)
+
+- **连续回合**：紧凑模式在本轮结束时锁定答案卡，避免紧接的下一轮占用旧卡；费用服务不可用时仍正常交付。
+- **Consecutive turns**: Claim the compact answer card at turn end before a follow-up starts. Delivery continues when billing is unavailable.
+- **飞书通道诊断**：新增不含正文、凭据或原始消息 ID 的入站与重连阶段日志；消息表情回执限时，回执接口挂起不会阻塞同一群的后续入站。
+- **Feishu channel diagnostics**: Add metadata-only inbound and reconnect logs, and bound acknowledgement reactions so they cannot indefinitely block the chat queue.
+- **团队卡**：突出显示 Lead、正在运行的队友和仍有待办的队友；其余空闲队友只显示人数。共享任务和历史记录不变，可用 `/subagents` 查看子代理详情。
+- **Team card**: Highlights the Lead, running teammates, and teammates with open work. Other idle teammates are counted rather than listed; use `/subagents` for details.
+- **回合费用**：同一 DSH 宿主启用 `dsh-cost-meter` 后，飞书会自动在现有回合页脚显示费用估算，并区分套餐折算与按量费用；没有可靠价格时保持原样，不新增设置或卡片。
+- **Turn cost**: When `dsh-cost-meter` is active on the same DSH host, Feishu shows the turn estimate in the existing footer, with plan equivalents labeled separately. Unavailable estimates leave the card unchanged.
+
 ## 0.5.0 (2026-11-26)
 
 - **三种展示模式**：`/display` 可选极简、紧凑（默认）或详细。极简保留完整回复和工具说明；紧凑支持折叠思考、折叠或分页查看早期步骤。极简和紧凑将回合摘要并入答案卡，不另发完成卡。

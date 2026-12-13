@@ -5,6 +5,7 @@ import { PROGRESS_MAX_DETAILS } from '../src/feishu-progress.ts'
 import { translationsFor } from '../src/i18n.ts'
 import type { DisplayMode } from '../src/display-level.ts'
 import { createCardInterleave, type CardInterleave } from '../src/card-interleave.ts'
+import { createTurnCostReader, type TurnCost } from '../src/turn-cost.ts'
 
 const t = translationsFor('zh')
 /**
@@ -514,6 +515,8 @@ function stepHarness(
     elapsedRefreshSeconds?: () => number
   } = {},
   extra: {
+    readTurnCost?: (sessionId: string, startSeq: number, endSeq: number) => Promise<TurnCost | undefined>
+    initialSeq?: number
     noteDetachedJob?: (notice: any) => void
     /** Card media hydrator the streaming side prepares cards with. */
     hydrateImages?: (card: any, scope: any, options?: any) => Promise<any>
@@ -579,8 +582,11 @@ function stepHarness(
     'deliverables/presented', 'user/message',
   ])
   let turnOpen = false
+  let nextSeq = extra.initialSeq ?? 0
+  const session = { id: 's-1', get seq() { return nextSeq } }
   const fire = (type: string, data?: any): void => {
-    for (const handler of listeners.get('session/event') ?? []) handler({ id: 's-1' }, { type, time: Date.now(), data })
+    const seq = nextSeq++
+    for (const handler of listeners.get('session/event') ?? []) handler(session, { type, seq, time: Date.now(), data })
   }
   const emit = (type: string, data?: any): void => {
     if (type === 'turn/start') turnOpen = true
@@ -3317,9 +3323,88 @@ describe('turn progress card wiring', () => {
     streaming.stop()
   })
 
+  it.each(['compact', 'minimal'] as const)('adds a single estimate to an existing %s answer footer', async (mode) => {
+    const ch = channel()
+    const cost: TurnCost = { kind: 'api', amount: '¥0.0123' }
+    const readTurnCost = vi.fn(async () => cost)
+    const { streaming, emit } = stepHarness(ch, { transcriptView: () => mode }, { initialSeq: 11, readTurnCost })
+    emit('turn/start', { turn: 7 })
+    emit('step/start', { turn: 7, step: 1 })
+    emit('assistant/chunk', { chunk: { type: 'text-delta', text: 'the answer' } })
+    emit('assistant/message', { usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } })
+    emit('turn/end', { turn: 7, reason: { kind: 'completed' } })
+
+    expect((await streaming.flushed('s-1'))?.cost).toEqual(cost)
+    expect(readTurnCost).toHaveBeenCalledExactlyOnceWith('s-1', 11, 15)
+    const writes = [...ch.updateCardInstance!.mock.calls, ...ch.updateCard.mock.calls].map(call => call[1] as any)
+    const final = writes.filter(card => mdOf(card).includes('💰 本轮费用 ≈ ¥0.0123'))
+    expect(final).toHaveLength(1)
+    const footer = final[0].body.elements.at(-1)
+    expect(footer.text_size).toBe('notation')
+    expect(footer.content.split('\n').at(-1)).toBe('💰 本轮费用 ≈ ¥0.0123')
+    expect(footer.content).toContain('📦 120 tokens')
+    expect(mdOf(final[0])).toContain('the answer')
+    expect(ch.sendCardByReference).toHaveBeenCalledTimes(1)
+    expect(ch.send).not.toHaveBeenCalled()
+    streaming.stop()
+  })
+
+  it('claims a compact answer before the next turn and hydrates the answer only once without a meter', async () => {
+    const ch = channel()
+    const hydrateImages = vi.fn(async (card: any) => card)
+    const { streaming, emit } = stepHarness(ch, { transcriptView: () => 'compact' }, { hydrateImages })
+    const finish = (text: string, turn: number) => {
+      emit('turn/start', { turn })
+      emit('step/start', { turn, step: 1 })
+      emit('assistant/chunk', { chunk: { type: 'text-delta', text } })
+      emit('assistant/message', { usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } })
+      emit('turn/end', { turn, reason: { kind: 'completed' } })
+      return streaming.flushed('s-1')
+    }
+    await Promise.all([finish('answer-one', 1), finish('answer-two', 2)])
+    for (const text of ['answer-one', 'answer-two']) {
+      expect(hydrateImages.mock.calls.filter(([card]) => mdOf(card).includes(text))).toHaveLength(1)
+      expect(ch.updateCardInstance!.mock.calls.filter(([, card]) => mdOf(card).includes(text))).toHaveLength(1)
+    }
+    streaming.stop()
+  })
+
+  it('uses the meter in a long-lived session just like Web UI', async () => {
+    const cost: TurnCost = { kind: 'api', amount: '¥0.0123' }
+    const readTurnCost = vi.fn(async () => cost)
+    const { streaming, emit } = stepHarness(channel(), {}, { initialSeq: 77_000, readTurnCost })
+    emit('turn/start')
+    emit('turn/end')
+    expect((await streaming.flushed('s-1'))?.cost).toEqual(cost)
+    expect(readTurnCost).toHaveBeenCalledExactlyOnceWith('s-1', 77_000, 77_001)
+    streaming.stop()
+  })
+
+  it('pins delayed costs to their exact turn even if another turn closes first', async () => {
+    let resolveFirst!: (raw: unknown) => void
+    const first = new Promise<unknown>(resolve => { resolveFirst = resolve })
+    const row = { priced: true }
+    const priced = (cost: number) => ({ found: true, cost, costCny: cost, rows: [row], calls: [{ priced: true, plan: false, rows: [row] }] })
+    const getTurnCost = vi.fn((_session: string, startSeq: number) => startSeq === 0 ? first : priced(0.22))
+    const readTurnCost = createTurnCostReader(() => ({ getTurnCost }))
+    const { streaming, emit } = stepHarness(channel(), {}, { readTurnCost })
+    emit('turn/start')
+    emit('turn/end')
+    const firstFlush = streaming.flushed('s-1')
+    emit('turn/start')
+    emit('turn/end')
+    const secondFlush = streaming.flushed('s-1')
+    expect((await secondFlush)?.cost?.amount).toBe('¥0.2200')
+    resolveFirst(priced(0.11))
+    expect((await firstFlush)?.cost?.amount).toBe('¥0.1100')
+    expect(getTurnCost.mock.calls).toEqual([['s-1', 0, 1], ['s-1', 2, 3]])
+    streaming.stop()
+  })
+
   it('puts the compact summary on the last overflow card when the answer is split', async () => {
     const ch = channel()
-    const { streaming, emit } = stepHarness(ch, { transcriptView: () => 'compact' as DisplayMode })
+    const readTurnCost = vi.fn(async (): Promise<TurnCost> => ({ kind: 'plan', amount: '¥0.0456' }))
+    const { streaming, emit } = stepHarness(ch, { transcriptView: () => 'compact' as DisplayMode }, { readTurnCost })
     emit('turn/start')
     emit('step/start', { turn: 1, step: 1 })
     // Three block-sized paragraphs: the step card takes the first, and the reply
@@ -3347,6 +3432,10 @@ describe('turn progress card wiring', () => {
     expect(String(last.header.title.content)).toMatch(new RegExp(`^${t.turnSummaryTitle} · ${t.turnContinuedPart(2, 2)} · `))
     expect(last.header.template).toBe('green')
     expect(mdOf(last)).toContain('📦')
+    expect(last.body.elements.at(-1).content.split('\n').at(-1)).toBe('💰 本轮费用 · Plan ≈ ¥0.0456（等值）')
+    expect(mdOf(sentCards[0])).not.toContain('¥0.0456')
+    expect(ch.updateCardInstance!.mock.calls.some(call => mdOf(call[1]).includes('¥0.0456'))).toBe(false)
+    expect(readTurnCost).toHaveBeenCalledTimes(1)
     expect((last.body.elements as any[]).map(element => element.tag)).toContain('hr')
     streaming.stop()
   })

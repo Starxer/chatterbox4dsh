@@ -219,6 +219,8 @@ describe('teamBoardSignature', () => {
     expect(teamBoardSignature(base)).not.toBe(teamBoardSignature(view({
       tasks: [{ id: 'task-1', subject: 'Audit the parser', status: 'completed', blockedBy: [], ready: true, writeScopeWarnings: [] }],
     })))
+    expect(teamBoardSignature(view({ tasks: [{ ...base.tasks[0]!, ownerName: 'same', ownerId: 'child-1' }] })))
+      .not.toBe(teamBoardSignature(view({ tasks: [{ ...base.tasks[0]!, ownerName: 'same', ownerId: 'child-2' }] })))
     expect(teamBoardSignature(base)).not.toBe(teamBoardSignature(view({
       members: [
         { id: 'session-1', name: 'lead', role: 'lead', status: 'running' },
@@ -246,11 +248,61 @@ describe('renderTeamBoardCard', () => {
     expect(markdownOf(card)).toContain(zh.teamBoardSummary(1, 1, 2))
   })
 
-  it('draws the Lead as the role and every teammate by its live status', () => {
+  it('draws the Lead as a role and a running teammate by live status', () => {
     const text = markdownOf(renderTeamBoardCard(view(), en) as any)
     expect(text).toContain(`👑 **lead**${en.teamBoardLeadTag}`)
     expect(text).toContain(`🟢 **alice** · ${en.teamMemberRunning}`)
     expect(text).toContain(en.teamBoardMembersHeader)
+  })
+
+  it('shows idle teammates with open work, and counts the remaining idle teammates without listing them', () => {
+    const roster = { sessionId: 'session-1', catalog: [
+      ...catalog(),
+      { id: 'child-5', mode: 'continuable', name: 'carol' },
+      { id: 'child-6', mode: 'continuable', name: 'dave' },
+      ...Array.from({ length: 50 }, (_, i) => ({ id: `historical-${i}`, mode: 'continuable', name: `history-${i}` })),
+    ] }
+    const task = { subject: 'Work', status: 'pending', ready: false, blockedBy: ['prerequisite'] }
+    const board = parseTeamProjection(projectionV2({ tasks: [
+      ...Array.from({ length: 12 }, (_, index) => ({ ...task, id: `task-${index + 1}` })),
+      { ...task, id: 'task-id-only', ownerId: 'child-1' },
+      { ...task, id: 'task-legacy', ownerName: 'bob' },
+      { ...task, id: 'task-stale-label', ownerId: 'other-session', ownerName: 'carol' },
+      { ...task, id: 'task-done', status: 'completed', ownerId: 'child-5' },
+      { ...task, id: 'task-removed', status: 'deleted', ownerId: 'child-6' },
+    ] }), undefined, roster)!
+    expect(board.tasks.find(row => row.id === 'task-id-only')?.ownerId).toBe('child-1')
+    const text = markdownOf(renderTeamBoardCard(board, zh))
+    expect(text).toContain('👑 **lead**')
+    expect(text).toContain(`⚪ **alice** · ${zh.teamMemberInactiveWithTasks}`)
+    expect(text).toContain(`⚪ **bob** · ${zh.teamMemberInactiveWithTasks}`)
+    expect(text).not.toContain('**carol**')
+    expect(text).not.toContain('**dave**')
+    expect(text).not.toContain('history-')
+    expect(text).toContain(zh.teamBoardNobodyRunning)
+    expect(text).toContain(zh.teamBoardIdleOthers(52))
+    expect(text).toContain(zh.teamBoardMore(4))
+  })
+
+  it('retains setup and failure rows and resolves an id-only owner without printing session ids', () => {
+    const board = view({
+      members: [
+        ...view().members,
+        { id: 'new-child', name: 'bob', role: 'teammate', status: 'provisioning' },
+        { id: 'failed-child', name: 'carol', role: 'teammate', status: 'failed', error: 'spawn timed out' },
+      ],
+      tasks: [
+        { ...view().tasks[0]!, ownerId: 'child-1' },
+        { ...view().tasks[0]!, id: 'task-2', ownerId: 'unknown-session' },
+      ],
+    })
+    const text = markdownOf(renderTeamBoardCard(board, en))
+    expect(text).toContain('⏳ **bob** · Provisioning')
+    expect(text).toContain('🔴 **carol** · Failed · spawn timed out')
+    expect(text).toContain('| alice |')
+    expect(text).toContain(en.teamBoardUnknownOwner)
+    expect(text).not.toContain('unknown-session')
+    expect(text).not.toContain(en.teamBoardNobodyRunning)
   })
 
   it('renders the shared task table with owner, readiness and dependencies', () => {
@@ -394,7 +446,9 @@ describe('startFeishuTeam', () => {
     // Cards land in the topic of the session they describe (关键坑 25/31).
     expect(h.sent[0]!.opts).toEqual({ replyInThread: true, replyTo: 'om_root' })
     const text = markdownOf(h.sent[0]!.card)
-    expect(text).toContain('alice')
+    expect(text).toContain(zh.teamBoardIdleOthers(1))
+    expect(text).toContain(zh.teamBoardNobodyRunning)
+    expect(text).not.toContain('alice')
     expect(text).toContain('Audit the parser')
     h.handle.dispose()
   })
@@ -450,12 +504,23 @@ describe('startFeishuTeam', () => {
     await settle()
     expect(h.sent).toHaveLength(1)
 
-    // The teammate finished its turn: the activity column changed.
+    // An idle teammate without open work is counted, not named. It still
+    // gets tracked and can rejoin the visible roster on a later turn edge.
     running['child-1'] = false
     h.sessionEvent('child-1', { type: 'turn/end' })
     await settle()
     expect(h.sent).toHaveLength(2)
-    expect(markdownOf(h.sent[1]!.card)).toContain(zh.teamMemberInactive)
+    const idle = markdownOf(h.sent[1]!.card)
+    expect(idle).toContain(zh.teamBoardIdleOthers(1))
+    expect(idle).toContain(zh.teamBoardNobodyRunning)
+    expect(idle).not.toContain('**alice**')
+
+    running['child-1'] = true
+    h.sessionEvent('child-1', { type: 'turn/start' })
+    await settle()
+    expect(h.sent).toHaveLength(3)
+    expect(markdownOf(h.sent[2]!.card)).toContain('🟢 **alice**')
+    expect(markdownOf(h.sent[2]!.card)).not.toContain(zh.teamBoardIdleOthers(1))
     h.handle.dispose()
   })
 
@@ -542,7 +607,10 @@ describe('startFeishuTeam', () => {
     h.sessionEvent('session-1', { type: 'subagent/catalog' })
     await settle()
     expect(h.sent).toHaveLength(2)
-    expect(markdownOf(h.sent[1]!.card)).toContain('**bob**')
+    const next = markdownOf(h.sent[1]!.card)
+    expect(next).toContain(zh.teamBoardSummary(1, 0, 3))
+    expect(next).toContain(zh.teamBoardIdleOthers(1))
+    expect(next).not.toContain('**bob**')
     h.handle.dispose()
   })
 

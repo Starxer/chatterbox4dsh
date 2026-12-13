@@ -34,7 +34,8 @@ import {
 } from './display-level.ts'
 import { injectionNotice } from './injection-notice.ts'
 import { pendingProducedCall, producedArtifacts, settleProducedCall, type ProducedPath } from './produced-files.ts'
-import { compactCompletionLines, compactCompletionTitle, appendCompletionFooter } from './turn-summary.ts'
+import { compactCompletionLines, compactCompletionTitle, appendCompletionFooter, appendTurnCostFooter } from './turn-summary.ts'
+import type { TurnCost } from './turn-cost.ts'
 import { parseElapsedRefreshSeconds, type ProduceCardMode } from './config.ts'
 import { foldedPanel } from './card-fold.ts'
 import { createCompactionCards, summaryText, type CompactionFacts } from './feishu-compaction.ts'
@@ -209,6 +210,8 @@ export interface FeishuStreamingDeps {
    * Omitted (or `off`) keeps the count out of the summary.
    */
   produceCard?: () => ProduceCardMode
+  /** Optional, bounded host lookup for the exact completed turn. */
+  readTurnCost?: (sessionId: string, startSeq: number, endSeq: number) => Promise<TurnCost | undefined> | undefined
   /** Current translations for the user's language. */
   getTranslations?: () => Translations
   /**
@@ -266,6 +269,8 @@ export interface PresentedFile {
 
 /** Aggregated turn stats for the Turn Complete card. */
 export interface TurnStats {
+  /** Estimate from the optional cost-meter, not calculated from these counters. */
+  cost?: TurnCost
   turnStartTime: number
   stepCount: number
   toolCallCount: number
@@ -595,6 +600,7 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
   const previewLimits = (): PreviewLimits => deps.previewLimits?.() ?? DEFAULT_PREVIEW_LIMITS
   console.log('dsh-feishu: startFeishuStreaming (unified per-step cards)')
   const sessionStates = new Map<string, SessionStepState>()
+  const turnStartSequences = new WeakMap<TurnStats, number>()
 
   /**
    * Injection notice lines that arrived BEFORE the step which will claim them.
@@ -1325,7 +1331,7 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
   }
 
 /** Flush promises: resolved by turn/end after the final card update. */
-  const flushPromises = new Map<string, { promise: Promise<void>; resolve: () => void }>()
+  const flushPromises = new Map<string, { promise: Promise<void>; resolve: () => void; stats: TurnStats }>()
   /**
    * The module was disposed (`stop()`): a queued turn-end handler must not keep
    * talking to Feishu, and `flushed()` must not withdraw the delivery note.
@@ -1731,7 +1737,7 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
   const eventTurnNumber = (event: { data?: any }): number =>
     typeof event.data?.turn === 'number' ? event.data.turn : 0
 
-  const handleEvent = (session: { id: string }, event: { type: string; time?: number; data?: any }): void => {
+  const handleEvent = (session: { id: string; seq?: number }, event: { type: string; seq?: number; time?: number; data?: any }): void => {
     try {
       const sessionId = session.id
       const bridge = bridgeHolder.current
@@ -2285,9 +2291,10 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
           deliverables: [],
           produced: [],
         }
+        if (typeof event.seq === 'number') turnStartSequences.set(state.turnStats, event.seq)
         let resolve!: () => void
         const promise = new Promise<void>((r) => { resolve = r })
-        flushPromises.set(sessionId, { promise, resolve })
+        flushPromises.set(sessionId, { promise, resolve, stats: state.turnStats })
         bridge.getSessionMeta(chat).then((meta) => {
           state.contextMeta = {
             contextWindow: state.contextMeta?.contextWindow || meta.contextWindow,
@@ -2456,6 +2463,23 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
         // (2026-11-23).
         state.turnSeen = false
         const turnStats = state.turnStats
+        const closingEntry = flushPromises.get(sessionId)
+        const startSeq = turnStats === undefined ? undefined : turnStartSequences.get(turnStats)
+        const endSeq = event.seq
+        const reader = deps.readTurnCost
+        // Use the same billing reader and history limits as Web UI. Keep the
+        // exact committed-turn check and the adapter's bounded wait.
+        const costPending = reader !== undefined && turnStats !== undefined && startSeq !== undefined && endSeq !== undefined
+            && typeof session.seq === 'number' && endSeq < session.seq
+          ? reader(sessionId, startSeq, endSeq)?.then(cost => {
+              if (cost !== undefined) turnStats.cost = cost
+              return cost
+            }, () => undefined)
+          : undefined
+        const finishFlush = (): void => {
+          closingEntry?.resolve()
+          if (flushPromises.get(sessionId) === closingEntry) flushPromises.delete(sessionId)
+        }
         const endTime = event.time ?? Date.now()
         const failedTurn = event.data?.reason?.kind === 'error'
         if (turnStats !== undefined) {
@@ -2581,16 +2605,27 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
                   : {})
                 : card)
             : cards
+        const withCost = async (card: object): Promise<object> => {
+          const cost = await costPending
+          return cost === undefined ? card : appendTurnCostFooter(card, tr, cost)
+        }
+        const finalUpdate = flushPendingUpdate(state)
+        // Claim the old progress card now, before a new turn can replace its
+        // session-keyed entry. Resolve the captured payload inside its write.
+        // Claim split answers too. The progress writer hydrates the card once;
+        // for split answers only the last continuation gets the cost line.
+        const progressWrite = progressAnswerCard === undefined ? undefined
+          : progressCards.finish(sessionId, endTime, failedTurn,
+              completionOnOverflow || costPending === undefined ? progressAnswerCard : withCost(progressAnswerCard))
 
-        flushPendingUpdate(state).then(async () => {
+        finalUpdate.then(async () => {
           if (answerOnProgress && progressAnswerCard !== undefined) {
             // The one card of a pure-answer turn: it has been on screen since
             // `step/start` (thinking phase, live clock) and becomes the answer
             // here, summary included. The optimistic note above makes
             // `flushed()`/channel.ts treat the answer as shown and not post a
             // second reply card; only a CONFIRMED write keeps it.
-            const answerCard = await prepareCard(progressAnswerCard, sessionId)
-            const wrote = await progressCards.finish(sessionId, endTime, failedTurn, answerCard)
+            const wrote = await progressWrite
             // Only a CONFIRMED write may keep the optimistic note: a refused one
             // leaves `delivered` at 0, `flushed()` withdraws the note and
             // channel.ts posts the fallback reply card (same contract as the
@@ -2606,8 +2641,9 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
             // Fold the turn summary into the answer card. Not a text write: it
             // must not touch the delivery record `flushed()` reads.
             if (summaryRef !== undefined && summaryCard !== undefined) {
+              const finalCard = costPending === undefined ? summaryCard : await withCost(summaryCard)
               await trackUpdate(sessionId, () => scheduleCardWrite(summaryRef, {
-                card: summaryCard,
+                card: finalCard,
                 hasText: false,
                 text: '',
                 stamp: 0,
@@ -2626,23 +2662,17 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
           if (overflowChunks.length > 0 && overflowChat !== undefined && overflowOpts !== undefined) {
             const overflowCards = await Promise.all(overflowChunks.map((chunk, i) =>
               prepareCard(renderOverflowCard(chunk, i + 1, overflowChunks.length, tr, overflowTps), sessionId)))
+            if (costPending !== undefined && completionOnOverflow) await costPending
             const cards = withOverflowSummary(overflowCards)
             for (const card of cards) {
               await channel.send(overflowChat.chatId, { card }, overflowOpts)
             }
           }
-          const entry = flushPromises.get(sessionId)
-          if (entry !== undefined) {
-            entry.resolve()
-            flushPromises.delete(sessionId)
-          }
         }).catch((error: unknown) => {
           console.log(`dsh-feishu: turn/end flush error: ${error instanceof Error ? error.message : String(error)}`)
-          const entry = flushPromises.get(sessionId)
-          if (entry !== undefined) {
-            entry.resolve()
-            flushPromises.delete(sessionId)
-          }
+        }).finally(() => {
+          if (costPending === undefined) finishFlush()
+          else void costPending.then(finishFlush, finishFlush)
         })
         resetStep(state)
       }
@@ -2796,6 +2826,9 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
     }
     const entry = flushPromises.get(sessionId)
     const lastSend = lastStepSendPromises.get(sessionId)
+    // Pin the stats before waiting: an automatic follow-up can already have
+    // opened another turn in this session by the time the footer is written.
+    const stats = entry?.stats ?? turnStatsMap.get(sessionId)
     const flushReady = entry !== undefined ? entry.promise : Promise.resolve()
     const settled = await settleWithin(
       flushReady
@@ -2808,7 +2841,7 @@ export function startFeishuStreaming(deps: FeishuStreamingDeps): {
         // reply card, 2026-09-24). Read the map HERE, not before the awaits, so
         // a write registered by the turn/end flush is included.
         .then(() => Promise.all([...(inFlightUpdates.get(sessionId) ?? [])]))
-        .then(() => turnStatsMap.get(sessionId)),
+        .then(() => stats),
       'turn flush',
       FLUSH_TIMEOUT_MS,
       reason => console.log(`dsh-feishu: flushed(${sessionId}) gave up: ${reason}`),

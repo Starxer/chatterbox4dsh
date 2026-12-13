@@ -106,6 +106,8 @@ describe('startChannel', () => {
       groupAllowlist: [], dmAllowlist: [], workspace: '/work', errorMessage: 'safe error', reactEmoji: 'THUMBSUP',  showReasoning: true, showToolCalls: true, showToolArgs: true, showToolResults: true, transcriptView: 'detailed',
     }, bridge, factory, logger)
     expect(logger.info).toHaveBeenCalledWith('dsh-feishu: WebSocket connected')
+    channel.handlers.get('error')!(new Error('secret Bearer fixture-token'))
+    expect(logger.error).toHaveBeenCalledWith('dsh-feishu: channel error: *** Bearer ***')
     expect(factory).toHaveBeenCalledWith(expect.objectContaining({ transport: 'websocket', policy: expect.objectContaining({ requireMention: true, dmMode: 'open' }), wsConfig: expect.objectContaining({ pingTimeout: expect.any(Number) }) }))
     await channel.handlers.get('message')!({ messageId: 'om_1', chatId: 'oc_1', chatType: 'p2p', content: 'hi' })
     await flushAsync()
@@ -119,6 +121,46 @@ describe('startChannel', () => {
     expect(channel.disconnect).toHaveBeenCalledOnce()
     expect(bridge.dispose).toHaveBeenCalledOnce()
     expect(logger.info).toHaveBeenCalledWith('dsh-feishu: WebSocket disconnected')
+  })
+
+  it('traces rejection, reconnect and dispatch without message contents, even if the reaction hangs', async () => {
+    vi.useFakeTimers()
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const channel = fakeChannel()
+    channel.addReaction.mockImplementation(() => new Promise(() => {}))
+    const bridge = {
+      reply: vi.fn(async (_message, callbacks) => { callbacks.onAccepted(); return 'private output' }),
+      dispose: vi.fn(async () => undefined), consumeIntermediateSent: vi.fn(() => true),
+      resolveSessionIdFor: vi.fn(() => 'test-session'), needsOnboarding: vi.fn(async () => false), noteTopic: vi.fn(),
+    }
+    try {
+      const { stop } = await startChannel({
+        appId: 'id', appSecret: 'secret', domain: 'feishu', requireMention: true, dmMode: 'open',
+        groupAllowlist: [], dmAllowlist: [], errorMessage: 'safe error', reactEmoji: 'THUMBSUP',
+        showReasoning: true, showToolCalls: true, showToolArgs: true, showToolResults: true, transcriptView: 'compact',
+      }, bridge, () => channel as any, { info: vi.fn(), warn: vi.fn(), error: vi.fn() })
+      channel.handlers.get('reject')!({ messageId: 'om_reject_fixture', reason: 'no_mention', senderId: 'private sender' })
+      channel.handlers.get('reconnecting')!()
+      await vi.advanceTimersByTimeAsync(25)
+      channel.handlers.get('reconnected')!()
+      const pending = channel.handlers.get('message')!({ messageId: 'om_admit_fixture', chatId: 'oc_fixture', chatType: 'p2p', content: 'private input' })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(bridge.reply).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      await vi.advanceTimersByTimeAsync(0)
+      expect(bridge.reply).toHaveBeenCalledOnce()
+      const traces = info.mock.calls.map(([line]) => String(line)).join('\n')
+      for (const stage of ['sdk-rejected', 'reconnecting', 'reconnected', 'handler', 'reaction-failed', 'dispatch', 'accepted', 'reply-ready', 'reply-route']) {
+        expect(traces).toContain(`stage=${stage}`)
+      }
+      expect(traces).toMatch(/reason=no_mention/)
+      expect(traces).not.toMatch(/private |om_reject_fixture|om_admit_fixture|oc_fixture/)
+      await stop()
+    } finally {
+      vi.useRealTimers()
+      info.mockRestore()
+    }
   })
 
   it('records the topic root of every inbound topic message', async () => {
@@ -657,7 +699,7 @@ describe('startChannel', () => {
     await stop()
   })
 
-  it('does not post a footer on the fallback path when the plan carries no rows', async () => {
+  it.each([false, true])('keeps one detailed fallback reply without deliverables (cost available: %s)', async (showCost) => {
     const channel = fakeChannel()
     const bridge = {
       reply: vi.fn(async () => 'the full answer'),
@@ -673,6 +715,7 @@ describe('startChannel', () => {
       totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalBilledTokens: 3, firstStepTtftMs: 10,
       totalDecodeMs: 100, totalDecodeTokens: 2, totalStepMs: 100, totalToolMs: 0, totalTurnMs: 200,
       deliverables: [{ path: 'out/notes.md' }],
+      ...(showCost ? { cost: { kind: 'api', amount: '¥0.0123' } } : {}),
     }) as any)
     const deliver = {
       plan: vi.fn(async () => ({ rows: [], auto: [] })),
@@ -691,9 +734,9 @@ describe('startChannel', () => {
     undefined)
     await channel.handlers.get('message')!({ messageId: 'om_1', chatId: 'oc_1', chatType: 'p2p', content: 'hi' })
     await flushAsync()
-    // One card: the reply itself. An empty footer would be noise on every
-    // fallback reply that happened to declare nothing sendable.
+    // One card: the reply itself, optionally with the turn estimate in its footer.
     expect(channel.send.mock.calls).toHaveLength(1)
+    expect(JSON.stringify(channel.send.mock.calls).includes('💰 本轮费用 ≈ ¥0.0123')).toBe(showCost)
     expect(deliver.autoSend).toHaveBeenCalledOnce()
     await stop()
   })
@@ -715,7 +758,7 @@ describe('startChannel', () => {
 
   it('logs a warning but still replies when the reaction fails', async () => {
     const channel = fakeChannel()
-    channel.addReaction.mockRejectedValueOnce(new Error('reaction denied'))
+    channel.addReaction.mockRejectedValueOnce(new Error('reaction denied: secret Bearer fixture-token'))
     const bridge = { reply: vi.fn(async () => 'ok'), dispose: vi.fn(async () => undefined), consumeIntermediateSent: vi.fn(() => false), resolveSessionIdFor: vi.fn(() => 'test-session'), needsOnboarding: vi.fn(async () => false), noteTopic: vi.fn() }
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
     const { stop } = await startChannel({
@@ -724,7 +767,9 @@ describe('startChannel', () => {
     }, bridge, () => channel as any, logger)
     await channel.handlers.get('message')!({ messageId: 'om_1', chatId: 'oc_1', chatType: 'p2p', content: 'hi' })
     await flushAsync()
-    expect(logger.warn).toHaveBeenCalledWith('dsh-feishu: reaction failed: reaction denied')
+    expect(logger.warn).toHaveBeenCalledWith('dsh-feishu: reaction failed; continuing without acknowledgement')
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/secret|fixture-token/)
+    expect(bridge.reply).toHaveBeenCalledOnce()
     // Reply card is no longer sent separately — step cards from feishu-streaming handle it.
     await stop()
   })
