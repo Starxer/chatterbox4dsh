@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ToolActivationContext, ToolDefinition, ToolRegistrationOptions, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
 import { startFeishuRenameSessionTool } from '../src/feishu-rename-session.ts'
 
@@ -13,11 +13,11 @@ function setup() {
   const bridge = { sessionOwnerKey: vi.fn((id: string) => id === session.id ? 'thread:chat:topic' : undefined) }
   const bridgeHolder = { current: bridge as typeof bridge | undefined }
   const dispose = vi.fn()
-  const register = vi.fn((_tool: ToolDefinition, _options: ToolRegistrationOptions) => dispose)
+  const register = vi.fn((_tool: ToolDefinition, _options: { when(input: { agent: typeof agent }): boolean }) => dispose)
   const ctx = { get: (key: string) => key === 'sessionTitle' ? host.current : undefined, tools: { register } }
   const stop = startFeishuRenameSessionTool(ctx as unknown as Context, bridgeHolder)
   const [tool, options] = register.mock.calls[0]!
-  const when = (target: { session: { id: string } } = agent) => options.when!({ agent: target } as ToolActivationContext)
+  const when = (target: { session: { id: string } } = agent) => options.when({ agent: target })
   const execute = (
     input: unknown = args,
     target: { session: { id: string } } | null = agent,
@@ -34,6 +34,30 @@ describe('feishu_rename_session', () => {
       required: expect.arrayContaining(['title', 'description']),
     })
     expect(Object.keys(tool.parameters.properties as object).sort()).toEqual(['description', 'title'])
+    stop()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('filters both RC5 registry views on every lookup and disposes the inclusion', () => {
+    const dispose = vi.fn()
+    const include = vi.fn((_source: {
+      get(name: string, scope?: object): ToolDefinition | undefined
+      getAll(scope?: object): readonly ToolDefinition[]
+    }) => dispose)
+    const ctx = { tools: { include }, get: () => ({ rename: vi.fn() }) }
+    const holder = { current: { sessionOwnerKey: (id: string) => id === 'bound' ? 'topic' : undefined } }
+    const stop = startFeishuRenameSessionTool(ctx as unknown as Context, holder)
+    const [source] = include.mock.calls[0]!
+    const agent = { session: { id: 'bound' } }
+    const name = 'feishu_rename_session'
+    expect(source.getAll()).toEqual([])
+    expect(source.get(name, {})).toBeUndefined()
+    expect(source.get('other', agent)).toBeUndefined()
+    expect(source.get(name, agent)?.name).toBe(name)
+    expect(source.getAll(agent)).toEqual([source.get(name, agent)])
+    holder.current.sessionOwnerKey = () => undefined
+    expect(source.getAll(agent)).toEqual([])
+    expect(source.get(name, agent)).toBeUndefined()
     stop()
     expect(dispose).toHaveBeenCalledOnce()
   })

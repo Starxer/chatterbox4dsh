@@ -94,7 +94,7 @@ export interface DirectoryPickerLike {
 /** Narrow agentPresets view. */
 interface AgentPresetsLike {
   list(): Promise<Array<{ id: string; title?: string }>>
-  defaultId: string
+  defaultId: string | undefined
 }
 
 /**

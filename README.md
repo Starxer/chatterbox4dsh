@@ -24,7 +24,7 @@ DSH 才是 agent 本体，这个插件只做一件事：把 DSH 的原生能力�
 
 ## 安装
 
-前置：Node.js 24.9+，已安装 DSH `0.2.x`（peer 范围 `^0.2.0-rc.1`，本版在 `0.2.2-rc.5` 上构建并验证）。
+前置：已安装 DSH `0.2.x` 或 `0.3.0-rc.5`。回归测试覆盖 `0.2.2-rc.5` 和 `0.3.0-rc.5`。Node.js 版本须符合宿主要求，`0.3.0-rc.5` 要求 `^24.22.3 || >=26.13.1`。
 
 ```sh
 # 安装插件并启动 DSH Web
@@ -84,7 +84,7 @@ npx @deepseek-ai/dsh plugin --profile web add @starxer/chatterbox4dsh
 npx @deepseek-ai/dsh web
 ```
 
-Requires DSH `0.2.x` (peer range `^0.2.0-rc.1`; built and verified on `0.2.2-rc.5`) and Node.js 24.9+.
+Requires DSH `0.2.x` or `0.3.0-rc.5`. Regression tests cover `0.2.2-rc.5` and `0.3.0-rc.5`. Use a Node.js version supported by the host (`^24.22.3 || >=26.13.1` for `0.3.0-rc.5`).
 
 Platform: the full path (Feishu send/receive, cards, media, restarts) is verified on **Linux x64**. On **Windows**, the **DSH desktop app** has now run the plugin on a real machine (0.4.2): scan-to-configure, cards and Feishu send/receive all work (operator-confirmed, 2026-11-12), and a `windows-latest` CI leg (type-check + the whole unit suite) has been a required check since 2026-11-11. Still not separately verified: media transcoding and covers that need external `ffmpeg`/`ffprobe`, and macOS end to end.
 

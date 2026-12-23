@@ -1422,6 +1422,10 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
         // instead of keeping a list of dead buttons or collapsing into the bare
         // grey notice. Only cards that were merely walked through are discarded.
         const presetId = flowState?.agentPreset ?? agentPresets.defaultId
+        if (presetId === undefined) {
+          await onboardingHandle?.supersedePrevious(chatMessage.chatId)
+          return
+        }
         const presetRow = (await agentPresets.list()).find(p => p.id === presetId)
         const presetLabel = presetRow !== undefined && presetRow.name !== undefined && presetRow.name !== ''
           ? presetRow.name

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **DSH 兼容性**：支持 `0.3.0-rc.5`，保留 `0.2.2-rc.5` 支持。按当前会话绑定提供改名工具，并兼容未设置默认预设的宿主。
+- **DSH compatibility**: Support `0.3.0-rc.5` alongside `0.2.2-rc.5`. Scope the rename tool to bound sessions and handle hosts without a default preset.
+
 ## 0.5.1 (2026-12-13)
 
 - **连续回合**：紧凑模式在本轮结束时锁定答案卡，避免紧接的下一轮占用旧卡；费用服务不可用时仍正常交付。
