@@ -1,5 +1,7 @@
 # chatterbox4dsh
 
+> **项目状态：维护中。** 本项目已结束新功能开发。后续仅按需适配 DSH 和飞书 / Lark 的接口变更，修复安全问题和影响现有功能的严重缺陷。不承诺跟进每个 DSH 预发布版本。
+
 把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 接进飞书 / Lark 的聊天通道——用飞书对话，agent 的工作过程直接显示在卡片上。
 
 [文档导航](<./docs/README.md>) · [配置指南](<./docs/feishu-setup.md>) · [媒体与隐私](<./docs/privacy.md>) · [架构](<./docs/architecture.md>) · [变更记录](<./CHANGELOG.md>)
@@ -76,6 +78,8 @@ npx @deepseek-ai/dsh web
 - 「完全展开」档仍受平台字节上限约束；折叠与压缩不等于删除本地历史。
 
 ## English
+
+> **Project status: Maintenance mode.** We no longer develop new features. Updates are limited to compatibility fixes for DSH and Feishu / Lark, security fixes, and critical bug fixes. We do not target every DSH prerelease.
 
 A chat channel that brings [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) into Feishu / Lark: one Session per chat (each thread in a topic group gets its own), the agent's work shown as cards, the same models, tools, workspaces, sessions and approvals as the Web UI, plus document tools that read and write Feishu docx. DSH stays the agent; this plugin is only the chat surface.
 
