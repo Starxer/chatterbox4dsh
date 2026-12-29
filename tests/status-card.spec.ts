@@ -67,7 +67,7 @@ it('reads status once per request without sharing counters between instances', a
 describe('renderStatusCard', () => {
   it('shows the installed plugin version and tolerates missing host metadata', () => {
     const pkg = createRequire(import.meta.url)('../package.json')
-    expect(markdownOf(renderStatusCard(meta, false))).toContain(`DSH ${hostVersion()} · Chatterbox ${pkg.version}`)
+    expect(markdownOf(renderStatusCard(meta, false))).toContain(`DSH ${hostVersion()} · Chatterbox4DSH ${pkg.version}`)
     expect(hostVersion('')).toBe('—')
   })
 

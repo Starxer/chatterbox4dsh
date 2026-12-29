@@ -19,4 +19,4 @@ export function hostVersion(entry = process.argv[1]): string {
   } catch { return '—' }
 }
 
-export const statusVersions = `DSH ${hostVersion()} · Chatterbox ${version(new URL('../package.json', import.meta.url), '@starxer/chatterbox4dsh')}`
+export const statusVersions = `DSH ${hostVersion()} · Chatterbox4DSH ${version(new URL('../package.json', import.meta.url), '@starxer/chatterbox4dsh')}`
