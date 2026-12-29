@@ -21,6 +21,7 @@ import type { Config as PluginConfig, SettingsConfig } from './config.ts'
 import { HarnessConversationService, TurnDroppedError, type BusyMode } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
 import { workspaceChoices, type WorkspaceCatalog } from './workspace-compat.ts'
+import { statusVersions } from './status-versions.ts'
 import { formatDuration, formatTokenCount } from './format.ts'
 import { startChannel, type ReplyCardMeta, type SlashCommandHandler } from './channel.ts'
 import { TURN_CONTINUE_ACTION } from './turn-failure.ts'
@@ -1857,6 +1858,7 @@ export function renderStatusCard(meta: {
 }, agentRunning: boolean, sandboxMode?: string, busyMode?: string, t: Translations = translationsFor('zh'),
   apiUsage?: ApiUsageLike): object {
   const fields: string[] = []
+  fields.push(statusVersions)
   fields.push(`**${t.statusSessionLabel}:** \`${meta.sessionId}\``)
   if (meta.title !== '') fields.push(`**${t.statusTitleLabel}:** ${meta.title}`)
   fields.push(`**${t.statusWorkspaceLabel}:** \`${meta.workspace || '(default)'}\``)

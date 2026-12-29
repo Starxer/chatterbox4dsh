@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderStatusCard } from '../src/index.ts'
+import { hostVersion } from '../src/status-versions.ts'
+import { createRequire } from 'node:module'
 import { translationsFor } from '../src/i18n.ts'
 
 const t = translationsFor('zh')
@@ -42,6 +44,12 @@ function markdownOf(card: any): string {
 }
 
 describe('renderStatusCard', () => {
+  it('shows the installed plugin version and tolerates missing host metadata', () => {
+    const pkg = createRequire(import.meta.url)('../package.json')
+    expect(markdownOf(renderStatusCard(meta, false))).toContain(`DSH ${hostVersion()} · Chatterbox ${pkg.version}`)
+    expect(hostVersion('')).toBe('—')
+  })
+
   it('shows the Feishu API counter: month vs quota, today, and the breakdown', () => {
     // Regression (2026-11-24): `/status` is answered by `executeSlashCommand`,
     // not by the command runtime, so it used to render WITHOUT the call counter —

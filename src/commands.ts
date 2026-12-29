@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { statusVersions } from './status-versions.ts'
 import type { CommandInvocation, CommandResult, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
 import type { LlmProviderInfo, LlmModelInfo } from '@deepseek-ai/dsh-llm'
@@ -1194,5 +1195,5 @@ async function handleStatusCommand(
   apiUsage?: () => (ApiUsageSnapshot & { quota?: number }) | undefined,
 ): Promise<CommandResult> {
   const meta = await bridge.getSessionMeta(chatMessageFor(invocation))
-  return { kind: 'success', text: t.statusOutput(meta, apiUsage?.()) }
+  return { kind: 'success', text: `${statusVersions}\n${t.statusOutput(meta, apiUsage?.())}` }
 }

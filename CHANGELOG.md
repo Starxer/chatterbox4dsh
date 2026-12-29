@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **状态**：`/status` 在卡片和文本回复中显示 DSH 和 Chatterbox 版本。
+- **Status**: `/status` shows the DSH and Chatterbox versions in both card and text replies.
+
 ## 0.5.2
 
 - **工作区兼容性**：适配 DSH `0.4.0-rc.2` 的工作区结构，新建会话使用默认环境的主目录，保留旧版单目录支持。
