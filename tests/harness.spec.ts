@@ -129,9 +129,10 @@ describe('HarnessConversationService', () => {
     expect(f.flush).toHaveBeenCalledTimes(2)
   })
 
-  it('resumes a persisted conversation instead of creating its session again', async () => {
+  it('resumes a persisted conversation independently of the current default workspace', async () => {
     const f = fixture()
     const deps = dependencies(f)
+    deps.workspaceRegistry.list = () => { throw new Error('default workspace not available') }
     const sessionId = 'lark-v2-427e3361f60f3bd896c74f6acd7d065d2e0198db'
     deps.sessionPersistence.list = vi.fn(async () => [{ id: sessionId }])
     const service = new HarnessConversationService(deps, { domain: 'lark' })
@@ -586,6 +587,64 @@ describe('HarnessConversationService', () => {
     expect(f.resolve).toHaveBeenCalledWith(undefined)
     expect(f.mount).toHaveBeenCalledWith(agentCtx, 'default-preset')
     expect(f.workspace.attachSession).toHaveBeenCalledWith(options.sessionId)
+  })
+
+  it.each([undefined, '/selected'])('uses the RC2 main directory and attaches the original workspace (%s)', async workspace => {
+    const f = fixture()
+    const deps = dependencies(f)
+    const target = { defaultEnvironmentId: 'env', title: 'Project', attachSession: f.workspace.attachSession }
+    const mainDirectory = vi.fn(() => '/primary')
+    deps.workspaceRegistry = {
+      ...deps.workspaceRegistry,
+      list: () => [target], resolveByPath: vi.fn(async () => target), environments: { mainDirectory },
+    }
+    const service = new HarnessConversationService(deps, { domain: 'feishu', ...(workspace ? { workspace } : {}) })
+    await service.reply({ chatId: 'a', chatType: 'p2p', content: 'one' })
+    expect(mainDirectory).toHaveBeenCalledWith('env')
+    expect(f.create).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ cwd: '/primary' }) }))
+    expect(target.attachSession).toHaveBeenCalledWith(f.create.mock.calls[0]![0].sessionId)
+  })
+
+  it.each([undefined, '', 'relative'])('rejects a missing RC2 main directory (%s) before creating an agent', async path => {
+    const f = fixture()
+    const deps = dependencies(f)
+    deps.workspaceRegistry.list = () => [{ ...f.workspace, defaultEnvironmentId: 'env' }]
+    if (path !== undefined) deps.workspaceRegistry.environments = { mainDirectory: () => path }
+    const service = new HarnessConversationService(deps, { domain: 'feishu' })
+    await expect(service.reply({ chatId: 'a', chatType: 'p2p', content: 'one' })).rejects.toThrow('main directory')
+    expect(f.create).not.toHaveBeenCalled()
+    expect(f.workspace.attachSession).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, '/alias'])('rejects ambiguous RC2 main directories (%s) before attaching', async workspace => {
+    const f = fixture()
+    const deps = dependencies(f)
+    const rows = ['first', 'second'].map(defaultEnvironmentId => ({ defaultEnvironmentId, attachSession: f.workspace.attachSession }))
+    deps.workspaceRegistry.list = () => rows
+    deps.workspaceRegistry.environments = { mainDirectory: (id: string) => id === 'first' ? '/shared' : '/alias' }
+    deps.workspaceRegistry.findByMainDirectory = vi.fn(async () => rows)
+    const service = new HarnessConversationService(deps, { domain: 'feishu', ...(workspace ? { workspace } : {}) })
+    await expect(service.reply({ chatId: 'a', chatType: 'p2p', content: 'one' })).rejects.toThrow('Ambiguous')
+    expect(f.create).not.toHaveBeenCalled()
+    expect(f.workspace.attachSession).not.toHaveBeenCalled()
+  })
+
+  it('never resolves a relative config against the host cwd', async () => {
+    const f = fixture()
+    const deps = dependencies(f)
+    const service = new HarnessConversationService(deps, { domain: 'feishu', workspace: 'relative' })
+    await expect(service.reply({ chatId: 'a', chatType: 'p2p', content: 'one' })).rejects.toThrow('absolute')
+    expect(deps.workspaceRegistry.resolveByPath).not.toHaveBeenCalled()
+    expect(f.create).not.toHaveBeenCalled()
+  })
+
+  it('rejects an empty registry instead of running in the host cwd', async () => {
+    const f = fixture()
+    const deps = dependencies(f)
+    deps.workspaceRegistry.list = () => []
+    const service = new HarnessConversationService(deps, { domain: 'feishu' })
+    await expect(service.reply({ chatId: 'a', chatType: 'p2p', content: 'one' })).rejects.toThrow('main directory')
+    expect(f.create).not.toHaveBeenCalled()
   })
 
   it('uses and mounts an explicitly configured workspace and preset', async () => {

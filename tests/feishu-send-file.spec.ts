@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { startFeishuSendFileTool } from '../src/feishu-send-file.ts'
 import { mp4Bytes, oggBytes } from './stubs/media-bytes.ts'
 import { tempDir } from './stubs/temp-dir.ts'
@@ -46,9 +46,9 @@ async function tempFile(contents: Buffer, name = 'f'): Promise<string> {
   return p
 }
 
-function execCtx(): any {
+function execCtx(cwd?: string): any {
   return {
-    agent: { id: 'session-1' },
+    agent: { id: 'session-1', session: { header: { cwd } } },
     signal: { throwIfAborted: () => undefined },
   }
 }
@@ -108,7 +108,7 @@ describe('sendWorkspaceFile (the shared bounded sender)', () => {
     const tool = toolOver(ch)
     // The cards print this argument verbatim; required, or the model skips it.
     expect(((tool as any).parameters as any).required).toContain('description')
-    await tool.execute({ description: '测试调用', path: p }, execCtx())
+    await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
     // The tracker is keyed on the REAL path, which is what the delivery planner
     // validates and records.
     expect(wasDeliveredFile('session-1', p)).toBe(true)
@@ -117,6 +117,40 @@ describe('sendWorkspaceFile (the shared bounded sender)', () => {
 })
 
 describe('startFeishuSendFileTool', () => {
+  it('resolves relative paths against the bound session only', async () => {
+    const p = await tempFile(TXT_BYTES, 'note.txt')
+    const ch = fakeChannel()
+    const tool = toolOver(ch)
+    await tool.execute({ description: '发送文件', path: './note.txt' }, execCtx(dirname(p)))
+    expect(ch.send).toHaveBeenCalledOnce()
+  })
+
+  it('rejects unavailable or invalid workspaces before sending a caption', async () => {
+    const p = await tempFile(TXT_BYTES)
+    const ch = fakeChannel()
+    for (const root of [undefined, '', '.', p, join(dirname(p), 'missing')]) {
+      await expect(toolOver(ch).execute({ description: '发送文件', path: p, caption: 'note' }, execCtx(root))).rejects.toThrow(/workspace unavailable/)
+    }
+    expect(ch.send).not.toHaveBeenCalled()
+  })
+
+  it('rejects absolute, traversal and linked paths to a sibling with a common prefix', async () => {
+    const parent = await tempDir('dsh-boundary-')
+    const root = join(parent, 'work')
+    const sibling = join(parent, 'work-other')
+    await mkdir(root)
+    await mkdir(sibling)
+    const outside = join(sibling, 'note.txt')
+    await writeFile(outside, TXT_BYTES)
+    await symlink(sibling, join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    const ch = fakeChannel()
+    const tool = toolOver(ch)
+    for (const path of [outside, '../work-other/note.txt', 'link/note.txt']) {
+      await expect(tool.execute({ description: '发送文件', path, caption: 'note' }, execCtx(root))).rejects.toThrow(/outside/)
+    }
+    expect(ch.send).not.toHaveBeenCalled()
+  })
+
   it('registers a tool named feishu_send_file', async () => {
     const fake = fakeCtx()
     startFeishuSendFileTool({
@@ -132,7 +166,7 @@ describe('startFeishuSendFileTool', () => {
     const p = await tempFile(PNG_BYTES, 'pic.png')
     const ch = fakeChannel()
     const tool = toolOver(ch)
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
     expect(ch.send).toHaveBeenCalledWith(
       'oc_x',
       expect.objectContaining({ image: expect.objectContaining({ source: expect.any(Buffer) }) }),
@@ -147,7 +181,7 @@ describe('startFeishuSendFileTool', () => {
     const p = await tempFile(TXT_BYTES, 'note.txt')
     const ch = fakeChannel()
     const tool = toolOver(ch)
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
     expect(ch.send).toHaveBeenCalledWith(
       'oc_x',
       expect.objectContaining({ file: expect.objectContaining({ source: expect.any(Buffer), fileName: 'note.txt' }) }),
@@ -162,7 +196,7 @@ describe('startFeishuSendFileTool', () => {
     const ch = fakeChannel()
     const extractCoverFrame = vi.fn(async () => COVER_JPEG)
     const tool = toolOver(ch, { extractCoverFrame })
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect(extractCoverFrame).toHaveBeenCalledWith(p)
     expect((ch.rawClient as any).im.v1.image.create).toHaveBeenCalledWith({
@@ -183,7 +217,7 @@ describe('startFeishuSendFileTool', () => {
     const p = await tempFile(MP4_BYTES, 'clip.mp4')
     const ch = fakeChannel()
     const tool = toolOver(ch, { extractCoverFrame: async () => undefined })
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     const payload = (ch.send as any).mock.calls[0][1]
     expect(payload.video).toEqual({ source: expect.any(Buffer) })
@@ -197,7 +231,7 @@ describe('startFeishuSendFileTool', () => {
     const ch = fakeChannel()
     ;(ch.rawClient as any).im.v1.image.create = vi.fn(async () => { throw new Error('boom') })
     const tool = toolOver(ch, { extractCoverFrame: async () => COVER_JPEG })
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect((ch.send as any).mock.calls[0][1].video.coverImageKey).toBeUndefined()
     expect(result.sent_as).toBe('video')
@@ -208,7 +242,7 @@ describe('startFeishuSendFileTool', () => {
     const ch = fakeChannel()
     ;(ch.send as any).mockRejectedValueOnce(new Error('duration could not be determined for video'))
     const tool = toolOver(ch, { extractCoverFrame: async () => undefined })
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect((ch.send as any).mock.calls).toHaveLength(2)
     expect((ch.send as any).mock.calls[1][1]).toEqual(
@@ -228,7 +262,7 @@ describe('startFeishuSendFileTool', () => {
       new Error('Failed to create card content, ext=ErrCode: 234039; ErrMsg: Image resolution exceeds limit'),
     )
     const tool = toolOver(ch)
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect((ch.send as any).mock.calls).toHaveLength(2)
     expect((ch.send as any).mock.calls[0][1]).toEqual(expect.objectContaining({ image: expect.anything() }))
@@ -243,7 +277,7 @@ describe('startFeishuSendFileTool', () => {
     const p = await tempFile(PRORES_BYTES, 'graded.mov')
     const ch = fakeChannel()
     const tool = toolOver(ch, { extractCoverFrame: async () => COVER_JPEG })
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect((ch.send as any).mock.calls[0][1]).toEqual(
       expect.objectContaining({ file: expect.objectContaining({ fileName: 'graded.mov' }) }),
@@ -255,7 +289,7 @@ describe('startFeishuSendFileTool', () => {
     const p = await tempFile(OPUS_BYTES, 'voice.opus')
     const ch = fakeChannel()
     const tool = toolOver(ch)
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect(ch.send).toHaveBeenCalledWith(
       'oc_x',
@@ -270,7 +304,7 @@ describe('startFeishuSendFileTool', () => {
     const ch = fakeChannel()
     ;(ch.send as any).mockRejectedValueOnce(new Error('duration could not be determined for audio'))
     const tool = toolOver(ch)
-    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx())
+    const result: any = await tool.execute({ description: '测试调用', path: p }, execCtx(dirname(p)))
 
     expect((ch.send as any).mock.calls[1][1]).toEqual(
       expect.objectContaining({ file: expect.objectContaining({ fileName: 'voice.opus' }) }),

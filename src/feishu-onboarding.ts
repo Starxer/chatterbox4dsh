@@ -18,6 +18,7 @@
 
 import type { HarnessConversationService, ChatCreationOptions } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
+import { workspaceChoices, type WorkspaceCatalog } from './workspace-compat.ts'
 import type { Translations } from './i18n.ts'
 import type { DirectoryEntry, DirectoryListing } from '@deepseek-ai/dsh-host-directory-picker'
 import { mkdir, opendir, readdir, stat } from 'node:fs/promises'
@@ -62,15 +63,11 @@ export interface OnboardingChannel extends SupersedeChannel {
 }
 
 /** Narrow workspace registry view. */
-interface WorkspaceLike {
-  path: string
-  name?: string
-}
+type WorkspaceLike = ReturnType<typeof workspaceChoices>[number]
 
 /** Workspace registry surface the onboarding flow needs: list existing
  *  workspaces and create new ones by path. */
-interface WorkspaceRegistryLike {
-  list(): WorkspaceLike[]
+interface WorkspaceRegistryLike extends WorkspaceCatalog {
   create(path: string, title?: string): Promise<unknown>
 }
 
@@ -978,7 +975,7 @@ export function startFeishuOnboarding(deps: FeishuOnboardingDeps): FeishuOnboard
 
   /** Build the workspace picker with the default = deployment config. */
   async function buildWorkspacePicker(_chatMessage: ConversationMessage): Promise<object> {
-    return renderWorkspacePicker(workspaceRegistry.list(), config.workspace, getTranslations())
+    return renderWorkspacePicker(workspaceChoices(workspaceRegistry), config.workspace, getTranslations())
   }
 
   /**

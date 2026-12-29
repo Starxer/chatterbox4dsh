@@ -20,6 +20,7 @@ import { DEFAULT_COMPACT_TOOL_ROW } from './display-level.ts'
 import type { Config as PluginConfig, SettingsConfig } from './config.ts'
 import { HarnessConversationService, TurnDroppedError, type BusyMode } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
+import { workspaceChoices, type WorkspaceCatalog } from './workspace-compat.ts'
 import { formatDuration, formatTokenCount } from './format.ts'
 import { startChannel, type ReplyCardMeta, type SlashCommandHandler } from './channel.ts'
 import { TURN_CONTINUE_ACTION } from './turn-failure.ts'
@@ -2045,7 +2046,7 @@ async function executeSlashCommand(
   busyCard?: { open: (chat: ConversationMessage) => Promise<string | undefined> },
   modelSelectMaps?: { cardByMessage: Map<string, string>; sequenceByCard: Map<string, number> },
   onboardingHandle?: FeishuOnboardingHandle,
-  workspaceRegistry?: { list(): { path: string; name?: string }[]; readonly pinnedSessionIds?: readonly string[] },
+  workspaceRegistry?: WorkspaceCatalog & { readonly pinnedSessionIds?: readonly string[] },
   agentPresets?: { list(): Promise<Array<{ id: string; title?: string }>> },
   approvals?: ApprovalControl,
   showReasoning?: { get: () => boolean; toggle: () => void },
@@ -2145,8 +2146,13 @@ async function executeSlashCommand(
     if (workspaceRegistry === undefined) {
       return { kind: 'error', text: '⚠️ 工作区服务不可用。' }
     }
-    const workspaces = workspaceRegistry.list()
-    const workspace = workspaces.find(w => w.path === workspaceArg || w.name === workspaceArg)
+    const workspaces = workspaceChoices(workspaceRegistry)
+    const byPath = workspaces.find(w => w.path === workspaceArg)
+    const named = workspaces.filter(w => w.name === workspaceArg)
+    if (byPath === undefined && named.length > 1) {
+      return { kind: 'error', text: '⚠️ 工作区名称重复，请使用完整路径。' }
+    }
+    const workspace = byPath ?? named[0]
     if (workspace === undefined) {
       const names = workspaces.map(w => w.name !== undefined && w.name !== '' ? w.name : w.path).join('`, `')
       return { kind: 'error', text: `⚠️ 未知工作区 \`${workspaceArg}\`。可用：\`${names}\`` }

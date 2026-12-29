@@ -50,13 +50,13 @@ Local attachments and session logs persist. **Context compaction does not delete
 |---|---|
 | 正文媒体自动内联 | 默认 `cardImages: workspace`，realpath 后仍在会话工作区内才上传；区外符号链接拒绝。`any` 显式放宽，`text` 不自动上传 |
 | `present` / 自动产出交付 | 规划与可点确认均验证存在、普通文件、大小与 realpath 工作区包含；按钮仅带不透明 token，不带路径，点击时重验 |
-| 显式 `feishu_send_file` | 验证存在、普通文件、非空、≤30MB，但**当前没有工作区包含检查**；不能把名称里的 workspace 当成强制围栏 |
+| 显式 `feishu_send_file` | 仅允许会话头记录的工作目录内的非空普通文件（≤30 MB）。相对路径以该目录为基准；目录不可用或真实路径越界时拒绝发送 |
 
 发送工具能否使用还取决于 agent 工具集与宿主权限策略，**聊天白名单只决定谁能驱动机器人，不是文件泄露防护层**。拥有机器人使用权的人可能借模型与工具访问宿主允许读取的内容。
 
 实现依据：[媒体内联](<https://github.com/Starxer/chatterbox4dsh/blob/main/src/card-images.ts>)、[交付控制](<https://github.com/Starxer/chatterbox4dsh/blob/main/src/feishu-deliver.ts>)、[主动发送](<https://github.com/Starxer/chatterbox4dsh/blob/main/src/feishu-send-file.ts>)。
 
-**English:** Automatic card media defaults to realpath workspace containment; planned delivery revalidates it on interaction. **Explicit `feishu_send_file` lacks that same containment check today.** Access allowlists control who can drive the bot, not which files every tool may transmit. Tool availability and host permissions remain critical.
+**English:** Automatic card media defaults to realpath workspace containment; planned delivery revalidates it on interaction. `feishu_send_file` checks the resolved file against the working directory recorded in the session header and refuses delivery if that directory is unavailable. Access allowlists control who can drive the bot, not which files every tool may transmit. Tool availability and host permissions remain critical.
 
 ## 较保守的配置
 
@@ -64,7 +64,7 @@ Local attachments and session logs persist. **Context compaction does not delete
 2. `produceCard: off` 关闭未 `present` 文件的自动产出交付；`summary` 只报计数。
 3. 调低 `deliverDocMaxMb` 可以减少自动发文档的大小，**不能彻底关闭所有 `present` 文档投递**，该项最小是 1 MB。
 4. 不需要外部回合进群时设 `mirrorExternalTurns: false`。
-5. 对敏感内容使用严格的群/用户白名单、宿主沙箱与精简工具集；当前 `feishu_send_file` 的边界不足时不要把它开放给不受信任的使用者。
+5. 对敏感内容使用严格的群/用户白名单、宿主沙箱与精简工具集；不要把包含敏感文件的目录作为不受信任用户的会话工作目录。
 6. 上传前确认数据是否允许进入飞书、所在群以及当前模型供应商。减少卡片显示（如隐藏推理）只减少显示，**不阻止模型请求或工具读取数据**。
 
 **重要**：`cardImages: text` **不是全局“禁止上传”开关**——显式发送、文档交付与用户自己的上传都不受它控制。这批仅补文档，没有收紧工具权限或改变运行配置。

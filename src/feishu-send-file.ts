@@ -36,7 +36,7 @@
 
 import { readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -331,7 +331,7 @@ export function startFeishuSendFileTool(deps: FeishuSendFileDeps): () => void {
   return ctx.tools.register(defineTool({
     name: 'feishu_send_file',
     description:
-      'Send a file from the workspace to the user via Feishu chat. Pass the absolute filesystem '
+      'Send a file from the workspace to the user via Feishu chat. Pass the absolute or workspace-relative '
       + 'path of the file you produced. The file must exist, be a regular non-empty file, and be '
       + 'under 30 MB. Images are sent as inline-preview image messages; MP4/MOV video with an '
       + 'H.264/HEVC/MPEG-4 codec is sent as a playable video message (with a cover frame when '
@@ -345,7 +345,7 @@ export function startFeishuSendFileTool(deps: FeishuSendFileDeps): () => void {
       path: {
         type: 'string',
         required: true,
-        description: 'Absolute filesystem path of the file to send (e.g. the path a write/edit tool returned).',
+        description: 'Absolute or relative path inside the current session workspace.',
       },
       caption: {
         type: 'string',
@@ -396,6 +396,20 @@ export function startFeishuSendFileTool(deps: FeishuSendFileDeps): () => void {
         throw new Error('dsh-feishu: channel not connected — try again later')
       }
 
+      // Match the delivery card's real-path boundary; never fall back to the
+      // process cwd or a different session's configured workspace.
+      const workspace = agent.session?.header?.cwd
+      if (!workspace || !isAbsolute(workspace)) throw new Error('Session workspace unavailable')
+      const root = await realpath(workspace).catch(() => undefined)
+      if (!root || !(await stat(root).catch(() => undefined))?.isDirectory()) {
+        throw new Error('Session workspace unavailable')
+      }
+      const file = await realpath(resolve(root, args.path)).catch(() => undefined)
+      if (!file) throw new Error('File not found or unreadable')
+      if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) {
+        throw new Error('File is outside the session workspace')
+      }
+
       const opts = chat.threadId !== undefined
         ? { replyInThread: true as const, ...(chat.rootId !== undefined ? { replyTo: chat.rootId } : {}) }
         : {}
@@ -406,7 +420,7 @@ export function startFeishuSendFileTool(deps: FeishuSendFileDeps): () => void {
       const result = await sendWorkspaceFile({
         channel: ch,
         chatId: chat.chatId,
-        path: args.path,
+        path: file,
         opts,
         logger,
         extractCoverFrame,
@@ -424,7 +438,7 @@ export function startFeishuSendFileTool(deps: FeishuSendFileDeps): () => void {
       // Remember the explicit send so the same turn's `present` auto-delivery
       // does not push the identical file a second time. Keyed on the REAL path,
       // which is what the delivery planner validates and records.
-      noteDeliveredFile(agent.id, await realpath(args.path).catch(() => args.path))
+      noteDeliveredFile(agent.id, file)
       logger.warn(`dsh-feishu: feishu_send_file sent "${result.fileName}" to chat ${chat.chatId} (${result.sentAs})`)
 
       return {

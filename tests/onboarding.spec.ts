@@ -500,6 +500,25 @@ describe('feishu-onboarding', () => {
     handle.dispose()
   })
 
+  it('shows RC2 workspace titles and uses the environment main directory in picker callbacks', async () => {
+    const { channel, handlers } = fakeChannel()
+    const d = deps(channel, fakeBridge())
+    const mainDirectory = vi.fn(() => '/ws-1')
+    d.workspaceRegistry = {
+      ...d.workspaceRegistry,
+      list: () => [{ title: 'Project', defaultEnvironmentId: 'env-1' }],
+      environments: { mainDirectory },
+    }
+    const handle = startFeishuOnboarding(d)
+    await fire(handlers, { chatId: 'oc_1', action: { value: JSON.stringify({ kind: 'new' }) } })
+    const card = JSON.stringify(channel.createCardInstance.mock.calls.at(-1)![0])
+    expect(mainDirectory).toHaveBeenCalledWith('env-1')
+    expect(card).toContain('Project')
+    expect(card).toContain(JSON.stringify({ kind: 'pick-workspace', value: '/ws-1' }))
+    expect(card).not.toContain('env-1')
+    handle.dispose()
+  })
+
   it('always offers the browse entry point in the workspace picker', async () => {
     const { channel, handlers } = fakeChannel()
     const handle = startFeishuOnboarding(deps(channel, fakeBridge()))

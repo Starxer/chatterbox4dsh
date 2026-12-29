@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.2
+
+- **工作区兼容性**：适配 DSH `0.4.0-rc.2` 的工作区结构，新建会话使用默认环境的主目录，保留旧版单目录支持。
+- **Workspace compatibility**: Use the default environment’s main directory on DSH `0.4.0-rc.2` while retaining legacy single-directory support.
+- **文件发送**：`feishu_send_file` 仅发送当前会话工作目录内的文件。请先将要交付的文件保存到该目录。
+- **File delivery**: `feishu_send_file` only sends files within the current session’s working directory. Save deliverables there first.
+
 - **DSH 兼容性**：支持 `0.3.0-rc.5`，保留 `0.2.2-rc.5` 支持。按当前会话绑定提供改名工具，并兼容未设置默认预设的宿主。
 - **DSH compatibility**: Support `0.3.0-rc.5` alongside `0.2.2-rc.5`. Scope the rename tool to bound sessions and handle hosts without a default preset.
 

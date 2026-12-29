@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { conversationKey, parseChatKey, summarizeTurn, toSessionId } from './conversation.ts'
 import type { ConversationMessage } from './conversation.ts'
+import { sessionWorkspace, type WorkspaceRecord, type SessionWorkspaceRegistry } from './workspace-compat.ts'
 import { collectCompletedTurns, type CompletedTurn, type TurnEventLike } from './turn-history.ts'
 import { collectRecentRoutes, type RecentRoute, type RouteEntry } from './route-history.ts'
 import { RECENT_MODEL_PICKS, isRecentModelEntry, mergeRecentModels, rememberModel, topRecentModels, type ModelRoute, type RecentModelEntry } from './recent-models.ts'
@@ -58,8 +59,7 @@ export type BusyMode = 'queue' | 'steer'
 
 interface AgentHandleLike { agent: AgentLike; dispose(): Promise<void> }
 
-interface WorkspaceLike {
-  path: string
+type WorkspaceLike = WorkspaceRecord & {
   attachSession(sessionId: unknown): Promise<void>
 }
 
@@ -108,9 +108,7 @@ export interface HarnessDependencies {
     /** Optional roster so the session list can show a preset's display name. */
     list?(): Promise<Array<{ id: string; name?: string }>>
   }
-  workspaceRegistry: {
-    list(): WorkspaceLike[]
-    resolveByPath(path: string): Promise<WorkspaceLike | undefined>
+  workspaceRegistry: SessionWorkspaceRegistry<WorkspaceLike> & {
     /** Session ids hidden from listing surfaces (e.g. `/session`); matches the
      *  workspace webui archive set so users see the same list in both places. */
     readonly archivedSessionIds: readonly string[]
@@ -2249,13 +2247,6 @@ export class HarnessConversationService {
       // The plugin just hands the live agent back.
       return { agent: liveAgent as unknown as AgentLike, dispose: async () => undefined }
     }
-    const configuredWorkspace = creation?.workspace ?? this.config.workspace
-    const workspace = configuredWorkspace === undefined
-      ? this.deps.workspaceRegistry.list()[0]
-      : await this.deps.workspaceRegistry.resolveByPath(configuredWorkspace)
-    // Use the workspace's actual path as cwd to ensure consistency
-    // When no workspace is configured, use the first workspace's path
-    const cwd = workspace?.path ?? configuredWorkspace ?? process.cwd()
     const persisted = (await this.deps.sessionPersistence.list()).some(item => this.persistedIdOf(item) === sessionId)
     // A resumed session must run on the model route it recorded, not on
     // whatever the deployment default happens to be right now — see
@@ -2288,27 +2279,22 @@ export class HarnessConversationService {
     const setup = async (agentCtx: import('@deepseek-ai/cordis').Context) => {
       await this.deps.agentPresets.mount(agentCtx, agentPreset)
     }
-    const handle = persisted
-      ? await this.resumeAgent(sessionId, initial, setup)
-      : await this.deps.agents.create({
-        sessionId,
-        meta: { cwd, agentPreset },
-        agentOptions: initial,
-        setup,
-      })
-    // Only attach workspace for newly created sessions. Persisted sessions
-    // are already attached to their original workspace and re-attaching
-    // fails when the cwd stored in the session header doesn't match the
-    // current config's workspace path.
-    if (!persisted) {
-      try {
-        await workspace?.attachSession(sessionId)
-      } catch (error: unknown) {
-        await handle.dispose()
-        throw error
-      }
-      await this.applyCreationRoute(sessionId, creation)
+    // A resumed session owns its recorded cwd, independent of today's default.
+    if (persisted) return this.resumeAgent(sessionId, initial, setup)
+    const { workspace, cwd } = await sessionWorkspace(this.deps.workspaceRegistry, creation?.workspace ?? this.config.workspace)
+    const handle = await this.deps.agents.create({
+      sessionId,
+      meta: { cwd, agentPreset },
+      agentOptions: initial,
+      setup,
+    })
+    try {
+      await workspace?.attachSession(sessionId)
+    } catch (error: unknown) {
+      await handle.dispose()
+      throw error
     }
+    await this.applyCreationRoute(sessionId, creation)
     return handle
   }
 
