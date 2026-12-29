@@ -18,11 +18,11 @@ import { parseCommand } from '@deepseek-ai/dsh-commands'
 import { CARD_MEDIA_LIMIT, CARD_MEDIA_MAX_MB, ConfigSchema, DEFAULT_ELAPSED_REFRESH_SECONDS, DEFAULT_PRODUCE_CARD, DELIVER_DOC_MAX_MB, LARK_SETTINGS_NAMESPACE, PREVIEW_CHARS, resolveSettingsConfig } from './config.ts'
 import { DEFAULT_COMPACT_TOOL_ROW } from './display-level.ts'
 import type { Config as PluginConfig, SettingsConfig } from './config.ts'
-import { HarnessConversationService, TurnDroppedError, type BusyMode } from './harness.ts'
+import { HarnessConversationService, TurnDroppedError } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
 import { workspaceChoices, type WorkspaceCatalog } from './workspace-compat.ts'
-import { statusVersions } from './status-versions.ts'
-import { formatDuration, formatTokenCount } from './format.ts'
+import { collectStatus, renderStatusCard, type StatusUsageSource } from './status.ts'
+export { renderStatusCard } from './status.ts'
 import { startChannel, type ReplyCardMeta, type SlashCommandHandler } from './channel.ts'
 import { TURN_CONTINUE_ACTION } from './turn-failure.ts'
 import { LarkRuntime, halfOpenRebuildDue } from './runtime.ts'
@@ -30,7 +30,7 @@ import { OutboundHealth, wrapHttpInstance } from './outbound-health.ts'
 import { observeOutboundCalls, observeOutboundWaits } from './outbound-timeout.ts'
 import { renderTerminalQr } from './provision.ts'
 import { ProvisionManager } from './provision-manager.ts'
-import { registerLarkCommands, formatRelativeTime, handleDisplayCommand, handleHelpCommand, handleModelCommand, handleReasoningCommand, handleApprovalCommand, handleListApprovalsCommand, renderFeishuCommandsOnly, type ApprovalControl, type CommandTranslations, type DisplayControl } from './commands.ts'
+import { registerLarkCommands, parseModelRoute, handleDisplayCommand, handleHelpCommand, handleModelCommand, handleReasoningCommand, handleApprovalCommand, handleListApprovalsCommand, renderFeishuCommandsOnly, type ApprovalControl, type CommandTranslations, type DisplayControl } from './commands.ts'
 import { commandTranslationsFor } from './commands-i18n.ts'
 import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { handleProvisionRequest, PROVISION_PATH } from './web.ts'
@@ -99,7 +99,7 @@ import {
   NEW_SESSION_CONFIRM_ACTION,
   NEW_SESSION_CANCEL_ACTION,
 } from './new-session-card.ts'
-import { startFeishuPermission, PERMISSION_LABELS, AUTO_PRESET, availablePermissionModes, permissionModeLabel, permissionModeIcon, describePermissionSwitchFailure, type FeishuPermissionHandle } from './feishu-permission.ts'
+import { startFeishuPermission, AUTO_PRESET, availablePermissionModes, permissionModeLabel, permissionModeIcon, describePermissionSwitchFailure, type FeishuPermissionHandle } from './feishu-permission.ts'
 import { startFeishuBusy, type FeishuBusyHandle } from './feishu-busy.ts'
 import { startFeishuDisplay, type FeishuDisplayHandle } from './feishu-display.ts'
 import { startFeishuSession, renderSessionListCard, renderSessionResultCard, type FeishuSessionHandle } from './feishu-session.ts'
@@ -274,9 +274,7 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
   // `locale` field.
   const refreshLocale = (): void => setActiveCommandTranslations(currentLocale().id)
   refreshLocale()
-  // Same pattern for the `/status` card's API counter: the card is rendered by
-  // the module-level `executeSlashCommand`, which never sees `apiUsage`.
-  setActiveApiUsage(() => apiUsage.snapshot())
+  const statusUsage = () => ({ ...apiUsage.snapshot(), quota: currentSettings().apiQuotaPerMonth ?? 0 })
 
   // The bridge is recreated every time the Lark channel reconciles; hold it
   // in a single-cell so the `/model` command always reaches the bridge that
@@ -300,8 +298,6 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
   /** Tracks turn boundaries per session for the startup notice (harness state). */
   let stopTurnTracker: () => void = () => undefined
   let stopSurface: () => void = () => undefined
-  let consumeReasoning: (sessionId: string) => string | undefined = () => undefined
-  let consumeLastStepHadContent: (sessionId: string) => boolean = () => false
   /**
    * Streaming's `flushed()`, read LATE through a holder.
    *
@@ -857,7 +853,7 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
         onboardingHandle, workspaceRegistry, agentPresets, approvalControl, showReasoningControl, displayControl, displayHandle, sessionHandle,
         subagentsPanel,
         { current: currentLocale, set: setPluginLocale },
-        permissionPresets, cardTopics, forkHandle),
+        permissionPresets, cardTopics, forkHandle, statusUsage),
         attachments,
         replyCardMeta,
         undefined,  // consumeReasoning (unused; bridge handles intermediate tracking)
@@ -1320,8 +1316,6 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
       compact: summaryOnAnswerCard,
     })
     stopExternalTurns = externalTurns.stop
-    consumeReasoning = streamingResult.consumeReasoning
-    consumeLastStepHadContent = streamingResult.consumeLastStepHadContent
     flushRef.current = streamingResult.flushed
     answerOnCardRef.current = streamingResult.cardRendersAnswer
     /**
@@ -1692,7 +1686,7 @@ export async function apply(ctx: Context, rawConfig: PluginConfig): Promise<void
     showReasoningControl,
     displayControl,
     sessionController,
-    () => ({ ...apiUsage.snapshot(), quota: currentSettings().apiQuotaPerMonth ?? 0 }),
+    statusUsage,
   )
   ctx.effect(() => () => {
     stopQuestions()
@@ -1829,88 +1823,6 @@ function setActiveCommandTranslations(locale: 'zh' | 'en'): void {
   activeCommandTranslations = commandTranslationsFor(locale)
 }
 
-/**
- * Live Feishu API-usage counter for the `/status` card.
- *
- * `/status` is answered by `executeSlashCommand` before the command runtime ever
- * sees it, so the `t.statusOutput(..., apiUsage)` line that `src/commands.ts`
- * builds is unreachable — the card is `renderStatusCard`'s. The counter is fed
- * here (set from `apply`) instead of being threaded through
- * `executeSlashCommand`'s already-long positional signature (2026-11-24: the
- * operator asked why `/status` has no call counter).
- */
-let activeApiUsage: (() => ApiUsageLike | undefined) | undefined
-function setActiveApiUsage(source: (() => ApiUsageLike | undefined) | undefined): void {
-  activeApiUsage = source
-}
-/** The part of `ApiUsageSnapshot` the status card renders. */
-interface ApiUsageLike {
-  month: number
-  today: number
-  labels: ReadonlyArray<{ label: string; count: number }>
-}
-
-/** Render the /status result as a Feishu interactive card. */
-export function renderStatusCard(meta: {
-  sessionId: string; workspace: string; agentPreset: string; model: string; reasoningEffort: string; title: string
-  turns: number; steps: number; toolCalls: number; inputTokens: number; outputTokens: number
-  contextWindow: number; lastInputTokens: number
-}, agentRunning: boolean, sandboxMode?: string, busyMode?: string, t: Translations = translationsFor('zh'),
-  apiUsage?: ApiUsageLike): object {
-  const fields: string[] = []
-  fields.push(statusVersions)
-  fields.push(`**${t.statusSessionLabel}:** \`${meta.sessionId}\``)
-  if (meta.title !== '') fields.push(`**${t.statusTitleLabel}:** ${meta.title}`)
-  fields.push(`**${t.statusWorkspaceLabel}:** \`${meta.workspace || '(default)'}\``)
-  fields.push(`**${t.statusPresetLabel}:** \`${meta.agentPreset || '(default)'}\``)
-  fields.push(`**${t.statusModelLabel}:** \`${meta.model}\``)
-  if (meta.reasoningEffort !== '') fields.push(`**${t.statusReasoningLabel}:** \`${meta.reasoningEffort}\``)
-  if (sandboxMode !== undefined) {
-    const label = PERMISSION_LABELS[sandboxMode] ?? sandboxMode
-    const icon = sandboxMode === 'workspace-write' ? ' ✍️' : sandboxMode === 'danger-full-access' ? ' 🔓' : sandboxMode === 'read-only' ? ' 📖' : ''
-    fields.push(`**${t.statusPermissionLabel}:** \`${sandboxMode}\` ${label}${icon}`)
-  }
-  if (busyMode !== undefined) {
-    // The WebUI calls this "Send behavior while busy" (zh 繁忙时的发送行为).
-    const label = busyMode === 'steer' ? t.busySteerWord : t.busyQueueWord
-    const icon = busyMode === 'steer' ? '🎯' : '📥'
-    fields.push(`**${t.statusBusyLabel}:** ${icon} ${label}`)
-  }
-  fields.push(`**${t.statusAgentLabel}:** ${agentRunning ? t.statusAgentRunning : t.statusAgentIdle}`)
-  if (meta.turns > 0 || meta.steps > 0) {
-    fields.push(`**${t.statusActivityLabel}:** ${t.statusActivityLine(meta.turns, meta.steps, meta.toolCalls)}`)
-    if (meta.inputTokens > 0 || meta.outputTokens > 0) {
-      fields.push(`**${t.statusTokensLabel}:** ${t.statusTokensLine(formatTokenCount(meta.inputTokens), formatTokenCount(meta.outputTokens))}`)
-    }
-  }
-  if (meta.contextWindow > 0) {
-    const pct = Math.min(100, Math.round(meta.lastInputTokens / meta.contextWindow * 100))
-    fields.push(`**${t.statusContextLabel}:** ${t.statusContextLine(formatTokenCount(meta.lastInputTokens), formatTokenCount(meta.contextWindow), pct)}`)
-  }
-  if (apiUsage !== undefined) {
-    const labels = apiUsage.labels.length === 0
-      ? ''
-      : ` · ${apiUsage.labels.map(item => `${item.label} ${item.count}`).join(' · ')}`
-    // No "/ 1M (35%)": this counter only sees THIS plugin's calls, while the
-    // app's monthly quota is shared with every other consumer of the app — a
-    // percentage here would read as a budget gauge it cannot know (2026-11-24).
-    fields.push(t.statusApiLine(formatTokenCount(apiUsage.month), formatTokenCount(apiUsage.today), labels))
-  }
-  if (agentRunning) {
-    fields.push('')
-    fields.push(t.statusRunWarning)
-  }
-  return {
-    schema: '2.0',
-    config: { wide_screen_mode: true },
-    header: {
-      title: { tag: 'plain_text', content: '📊 Session Status' },
-      template: 'turquoise',
-    },
-    body: { elements: [{ tag: 'markdown', content: fields.join('\n') }] },
-  }
-}
-
 /** Handle /detach directly: force-release a session so any dialog can switch to it. */
 async function handleDetachDirect(
   rawInput: string,
@@ -1931,25 +1843,6 @@ async function handleDetachDirect(
     return { kind: 'success', text: t.detachFree }
   }
   return { kind: 'success', text: t.detachReleased(index, entry.id, outcome.ownerLabel) }
-}
-
-/** Parse `provider/model` or `provider/model:reasoning-effort` for the
- *  optional model argument of the `/new` text command. */
-function parseNewModelRoute(rawInput: string): { provider: string; model: string; reasoningEffort?: string } | undefined {
-  const trimmed = rawInput.trim()
-  if (trimmed === '') return undefined
-  const segments = trimmed.split('/')
-  if (segments.length !== 2) return undefined
-  const provider = segments[0]?.trim() ?? ''
-  const modelSegment = segments[1]?.trim() ?? ''
-  if (provider === '' || modelSegment === '') return undefined
-  const modelParts = modelSegment.split(':')
-  const model = modelParts[0]?.trim() ?? ''
-  const reasoningEffort = modelParts[1]?.trim()
-  if (model === '') return undefined
-  return reasoningEffort === undefined || reasoningEffort === ''
-    ? { provider, model }
-    : { provider, model, reasoningEffort }
 }
 
 /** Create a fresh session for a chat with explicit creation options, and
@@ -2067,6 +1960,7 @@ async function executeSlashCommand(
   },
   cardTopics?: CardTopicRegistry,
   fork?: FeishuForkHandle,
+  statusUsage?: StatusUsageSource,
 ): Promise<
   | { kind: 'success' | 'error'; text: string; card?: object }
   | { kind: 'consumed' }
@@ -2090,13 +1984,13 @@ async function executeSlashCommand(
   }
   // /status, /new, /session are handled directly — they don't need a live agent.
   if (parsed.name === 'status') {
-    const meta = await bridge.getSessionMeta(chatMessage)
+    const { meta, usage } = await collectStatus(bridge, chatMessage, statusUsage)
     const agentRunning = bridge.isAgentRunning(chatMessage)
     const sessionId = meta.sessionId
     const session = agents?.get(sessionId)?.session as any
     const sandboxMode = sandboxPolicy?.resolve?.({ session })?.mode
     const busyMode = bridge.busyMode(chatMessage)
-    return { kind: 'success', text: '', card: renderStatusCard(meta, agentRunning, sandboxMode, busyMode, translationsFor(localeControl?.current().id ?? 'zh'), activeApiUsage?.()) }
+    return { kind: 'success', text: '', card: renderStatusCard(meta, agentRunning, sandboxMode, busyMode, translationsFor(localeControl?.current().id ?? 'zh'), usage) }
   }
   if (parsed.name === 'lang') {
     const arg = parsed.rawInput.trim().toLowerCase()
@@ -2171,7 +2065,7 @@ async function executeSlashCommand(
     // Optional model route: provider/model[:reasoning]
     let modelOptions: ChatCreationOptions = {}
     if (modelArg !== undefined && modelArg !== '') {
-      const route = parseNewModelRoute(modelArg)
+      const route = parseModelRoute(modelArg)
       if (route === undefined) {
         return { kind: 'error', text: `⚠️ 无法解析模型参数 \`${modelArg}\`，格式：\`provider/model\` 或 \`provider/model:reasoning\`` }
       }
@@ -2541,8 +2435,7 @@ async function executeSlashCommand(
       // sends no follow-up message AND does not fall through into the agent
       // loop (returning `undefined` would treat `/model` as a regular message).
       return { kind: 'consumed' }
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error)
+    } catch {
       // Fallback: send as embedded card (old format).
       return { kind: 'success', text: '', card }
     }

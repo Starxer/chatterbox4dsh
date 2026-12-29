@@ -34,6 +34,7 @@ import type { ConversationMessage } from './conversation.ts'
 import type { Translations } from './i18n.ts'
 import { errorText } from './error-text.ts'
 import { foldedPanel } from './card-fold.ts'
+import { formatTokenCount } from './format.ts'
 import { truncateInline } from './text-chunk.ts'
 import { interleaveTargetOfChat, type CardInterleave } from './card-interleave.ts'
 
@@ -175,13 +176,6 @@ export interface CompactionCardsDeps {
   getTranslations: () => Translations
 }
 
-/** `/3.0K`-style token counts, matching the rest of the card surface. */
-function formatTokens(n: number): string {
-  if (n < 1_000) return String(n)
-  if (n < 1_000_000) return `${Math.round(n / 100) / 10}K`
-  return `${Math.round(n / 100_000) / 10}M`
-}
-
 /** Flatten a summary's content blocks to text. */
 export function summaryText(blocks: unknown): string | undefined {
   if (typeof blocks === 'string') return blocks.trim() === '' ? undefined : blocks
@@ -204,7 +198,7 @@ function detailsLine(t: Translations, facts: CompactionFacts | undefined): strin
     parts.push(t.compactionFoldedItems(facts.foldedItems))
   }
   if (facts.foldedTokens !== undefined && facts.foldedTokens > 0) {
-    parts.push(t.compactionFoldedTokens(formatTokens(facts.foldedTokens)))
+    parts.push(t.compactionFoldedTokens(formatTokenCount(facts.foldedTokens)))
   }
   if (facts.provider !== undefined && facts.model !== undefined) {
     parts.push(`${facts.provider}/${facts.model}`)

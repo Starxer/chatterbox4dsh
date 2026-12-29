@@ -16,6 +16,7 @@
  * @module @starxer/chatterbox4dsh/feishu-session
  */
 
+import { replyOpts } from './card-controls.ts'
 import type { ConversationMessage } from './conversation.ts'
 import { conversationKey } from './conversation.ts'
 import type { HarnessConversationService } from './harness.ts'
@@ -581,11 +582,4 @@ export function startFeishuSession(deps: FeishuSessionDeps): FeishuSessionHandle
     confirmCards.clear()
   }
   return { open, stop }
-}
-
-/** Reply options for a chat (topic-aware). */
-function replyOpts(chat: ConversationMessage): { replyInThread?: boolean; replyTo?: string } {
-  return chat.threadId !== undefined
-    ? { replyInThread: true, ...(chat.rootId !== undefined ? { replyTo: chat.rootId } : {}) }
-    : {}
 }

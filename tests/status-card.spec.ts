@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { collectStatus } from '../src/status.ts'
+import { parseModelRoute } from '../src/commands.ts'
 import { renderStatusCard } from '../src/index.ts'
 import { hostVersion } from '../src/status-versions.ts'
 import { createRequire } from 'node:module'
@@ -42,6 +44,25 @@ function markdownOf(card: any): string {
   walk(card.body?.elements)
   return out.join('\n')
 }
+
+it('shares model route syntax between /new and /model', () => {
+  expect(parseModelRoute(' p / m : high ')).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+  expect(parseModelRoute('p/m:')).toEqual({ provider: 'p', model: 'm' })
+  for (const invalid of ['', 'p', 'p/', '/m', 'p/:high', 'p/m/x']) expect(parseModelRoute(invalid)).toBeUndefined()
+})
+
+it('reads status once per request without sharing counters between instances', async () => {
+  const message = { chatId: 'chat', chatType: 'p2p' as const, content: '/status' }
+  const snapshot = { ...meta, cacheHitRate: 0, ttftAvgMs: 0, tokensPerSecond: 0, llmDurationMs: 0, toolDurationMs: 0 }
+  const getSessionMeta = vi.fn(async () => snapshot)
+  const counter = vi.fn(() => ({ ...usage, monthKey: '2026-12', dayKey: '2026-12-01', quota: 100 }))
+  const result = await collectStatus({ getSessionMeta }, message, counter)
+  expect(result.meta).toBe(snapshot)
+  expect(result.usage?.quota).toBe(100)
+  expect(getSessionMeta).toHaveBeenCalledExactlyOnceWith(message)
+  expect(counter).toHaveBeenCalledOnce()
+  expect((await collectStatus({ getSessionMeta }, message)).usage).toBeUndefined()
+})
 
 describe('renderStatusCard', () => {
   it('shows the installed plugin version and tolerates missing host metadata', () => {

@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { statusVersions } from './status-versions.ts'
+import { collectStatus, type StatusUsageSource } from './status.ts'
 import type { CommandInvocation, CommandResult, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
 import type { LlmProviderInfo, LlmModelInfo } from '@deepseek-ai/dsh-llm'
@@ -9,8 +10,7 @@ import type { PendingApprovalView } from './feishu-approvals.ts'
 import { type CompactToolRowStyle, type DisplayMode, type TranscriptView } from './display-level.ts'
 import type { ApiUsageSnapshot } from './api-usage.ts'
 import type { DisplaySettings, PreviewLengthField, ToolDetail } from './display-level.ts'
-import { PREVIEW_LENGTH_CHOICES } from './display-level.ts'
-import { clampPreviewChars, PREVIEW_CHARS } from './config.ts'
+import { clampPreviewChars } from './config.ts'
 import { zh } from './i18n.ts'
 import { isElapsedRefreshSeconds, parseElapsedRefreshSeconds, type ElapsedRefreshSeconds } from './config.ts'
 
@@ -282,7 +282,7 @@ function formatApprovalAge(createdAt: number, t: Pick<CommandTranslations, 'appr
 }
 
 /** Parse `provider/model` or `provider/model:reasoning-effort` from the raw input. */
-function parseModelRoute(rawInput: string): { provider: string; model: string; reasoningEffort?: string } | undefined {
+export function parseModelRoute(rawInput: string): { provider: string; model: string; reasoningEffort?: string } | undefined {
   const trimmed = rawInput.trim()
   if (trimmed === '') return undefined
   const segments = trimmed.split('/')
@@ -340,7 +340,7 @@ export function registerLarkCommands(
   showReasoning: { get: () => boolean; toggle: () => void },
   display: DisplayControl,
   sessionController: SessionControllerLike,
-  apiUsage?: () => (ApiUsageSnapshot & { quota?: number }) | undefined,
+  apiUsage?: StatusUsageSource,
 ): void {
   ctx.effect(function* () {
     yield ctx.commands.register({
@@ -557,7 +557,7 @@ export async function handleReasoningCommand(
   chatMessageFor: (invocation: CommandInvocation) => ConversationMessage,
   t: CommandTranslations,
   showReasoning: { get: () => boolean; toggle: () => void },
-  sessionController: SessionControllerLike,
+  _sessionController: SessionControllerLike,
 ): Promise<CommandResult> {
   const rawInput = invocation.rawInput.trim().toLowerCase()
   const message = chatMessageFor(invocation)
@@ -693,8 +693,6 @@ function parseDisplayValue(value: string | undefined): boolean | undefined {
     default: return undefined
   }
 }
-
-const DISPLAY_KEYS: readonly DisplayToggleKey[] = ['reasoning', 'tools', 'args', 'results']
 
 /** Accepted spellings for each compact tool-row style. */
 const DISPLAY_TOOL_ROW_ALIASES: Record<string, CompactToolRowStyle> = {
@@ -1192,8 +1190,8 @@ async function handleStatusCommand(
   bridge: Pick<HarnessConversationService, 'getSessionMeta'>,
   chatMessageFor: (invocation: CommandInvocation) => ConversationMessage,
   t: CommandTranslations,
-  apiUsage?: () => (ApiUsageSnapshot & { quota?: number }) | undefined,
+  apiUsage?: StatusUsageSource,
 ): Promise<CommandResult> {
-  const meta = await bridge.getSessionMeta(chatMessageFor(invocation))
-  return { kind: 'success', text: `${statusVersions}\n${t.statusOutput(meta, apiUsage?.())}` }
+  const { meta, usage } = await collectStatus(bridge, chatMessageFor(invocation), apiUsage)
+  return { kind: 'success', text: `${statusVersions}\n${t.statusOutput(meta, usage)}` }
 }

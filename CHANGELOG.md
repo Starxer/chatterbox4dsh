@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.3
+
+- **维护**：统一模型路由解析、状态数据采集、Token 格式化、文档通道检查，以及卡片按钮和话题回复参数。移除未使用的内部实现。
+- **Maintenance**: Share model route parsing, status collection, token formatting, document channel checks, card buttons and thread reply options. Remove unused internal code.
+
 - **状态**：`/status` 在卡片和文本回复中显示 DSH 和 Chatterbox 版本。
 - **Status**: `/status` shows the DSH and Chatterbox versions in both card and text replies.
 

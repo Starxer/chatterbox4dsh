@@ -17,7 +17,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { HarnessConversationService } from './harness.ts'
-import { autoTurnTrigger, foldTurnTrigger, type AutoTurnTrigger, type TurnTriggerState } from './feishu-turn-origin.ts'
+import { foldTurnTrigger, type AutoTurnTrigger, type TurnTriggerState } from './feishu-turn-origin.ts'
 import type { ConversationMessage } from './conversation.ts'
 import type { Translations } from './i18n.ts'
 import { formatTokenCount } from './format.ts'
@@ -25,7 +25,7 @@ import { translationsFor } from './i18n.ts'
 import type { DetachedJobNotice } from './feishu-jobs.ts'
 import { expandAssistantStream, isTokenDelta, type AssistantStreamRecord } from '@deepseek-ai/dsh-llm'
 import { chunkText, chunkTextByBytes, truncateInline } from './text-chunk.ts'
-import { OUTBOUND_TIMEOUT_MS, describeError, settleWithin, withTimeout } from './outbound-timeout.ts'
+import { OUTBOUND_TIMEOUT_MS, describeError, settleWithin } from './outbound-timeout.ts'
 import { errorText } from './error-text.ts'
 import type { CardImageHydrator } from './card-images.ts'
 import {
@@ -3008,25 +3008,11 @@ const STALE_CARD_CONFIRM_MS = 2_000
 /** Cap for one tool result preview rendered into the card (characters). */
 const RESULT_PREVIEW_CAP = 1500
 
-/**
- * Cap for one tool result under the `verbose` level (characters).
- *
- * Four times the normal cap rather than "no cap": a card is refused whole when
- * its JSON passes ~30 KB (关键坑 42), and a refused card shows NOTHING — so the
- * honest meaning of "untruncated" here is "four times as much, still inside the
- * card's own budget", never "whatever the tool returned".
- */
-const RESULT_PREVIEW_CAP_FULL = 6000
-
 /** Cap for one tool call's args rendered in the fenced code block (characters). */
 const ARGS_DISPLAY_CAP = 2000
 
-/** Cap for one tool call's args under the `verbose` level (characters). */
-const ARGS_DISPLAY_CAP_FULL = 6000
-
 /** Characters of one reasoning/preview block, configurable (see `config.ts`). */
 export interface PreviewLimits {
-  /** Detailed level's collapsed reasoning head. */
   /** Tool result preview; verbose shows 4×, clamped to {@link PREVIEW_LIMIT_MAX}. */
   result: number
   /** Tool arguments block; verbose shows 4×, clamped to {@link PREVIEW_LIMIT_MAX}. */

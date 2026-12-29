@@ -11,7 +11,6 @@
  * @module @starxer/chatterbox4dsh/feishu-questions
  */
 
-import type { LarkChannel } from '@larksuiteoapi/node-sdk'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AskUserQuestionItem, AskUserQuestionAnswer, AskUserQuestionAnswerItem, AskUserQuestionOption, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 // Side-effect import: augments `@deepseek-ai/cordis` with `'user-questions/request'`.
@@ -28,7 +27,6 @@ declare module '@deepseek-ai/cordis' {
 import type { HarnessConversationService } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
 import type { Translations } from './i18n.ts'
-import { translationsFor } from './i18n.ts'
 import { firstDefined, installSignalGate, type AnswererResult } from './dual-answerer.ts'
 import { renderAnsweredElsewhereCard, renderSupersededCard } from './card-supersede.ts'
 
@@ -207,7 +205,6 @@ export function startFeishuQuestions(deps: FeishuQuestionsDeps): () => void {
   const askQuestion = async (
     batch: PendingBatch,
     question: AskUserQuestionItem,
-    cancelCard: (question: AskUserQuestionItem) => object,
     expiredCard: (question: AskUserQuestionItem) => object,
   ): Promise<BatchEvent> => {
     const t = getTranslations()
@@ -409,7 +406,7 @@ export function startFeishuQuestions(deps: FeishuQuestionsDeps): () => void {
         while (index < questions.length && batch.answers.has(questions[index]!.id)) index += 1
         if (index < questions.length) {
           const question = questions[index]!
-          const event = await askQuestion(batch, question, cancelCard, expiredCard)
+          const event = await askQuestion(batch, question, expiredCard)
           if (event.kind === 'abandoned') break
           if (event.kind === 'undo') {
             // The card of the question we were asking is not the live one any

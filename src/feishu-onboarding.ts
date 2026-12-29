@@ -16,7 +16,8 @@
  * @module @starxer/chatterbox4dsh/feishu-onboarding
  */
 
-import type { HarnessConversationService, ChatCreationOptions } from './harness.ts'
+import { buttonRow, cardButton as controlButton } from './card-controls.ts'
+import type { HarnessConversationService } from './harness.ts'
 import type { ConversationMessage } from './conversation.ts'
 import { workspaceChoices, type WorkspaceCatalog } from './workspace-compat.ts'
 import type { Translations } from './i18n.ts'
@@ -521,38 +522,6 @@ function browseEntryRow(entry: DirectoryEntry, kind: 'browse-enter' | 'browse-pi
   }
 }
 
-/** A plain card button (navigation controls, pager). */
-function controlButton(label: string, value: unknown, type: 'default' | 'primary' = 'default'): object {
-  return {
-    tag: 'button',
-    text: { tag: 'plain_text', content: label },
-    type,
-    behaviors: [{ type: 'callback', value }],
-  }
-}
-
-/** Lay a handful of short control buttons out in one row.
- *
- *  `width: 'auto'` columns hug their button, and `flex_mode: 'stretch'` makes
- *  Feishu stack them vertically on a narrow (mobile) screen instead of
- *  squeezing them until the labels clip — `none` compressed the three top
- *  controls until they were unreadable on a phone. Folder names never go
- *  through this path — each entry is its own full-width `interactive_container`
- *  row. */
-function buttonRow(buttons: readonly object[]): object {
-  return {
-    tag: 'column_set',
-    flex_mode: 'stretch',
-    horizontal_spacing: 'small',
-    columns: buttons.map(button => ({
-      tag: 'column',
-      width: 'auto',
-      vertical_align: 'top',
-      elements: [button],
-    })),
-  }
-}
-
 /** Folder-browser card: navigate levels, toggle hidden entries, page a large
  *  level, create a folder in this level (when the mounted backend can), and pick
  *  the listed directory as the new session's workspace.
@@ -804,23 +773,6 @@ function renderPresetPicker(presets: readonly { id: string; name?: string }[], c
   }
 }
 
-/** Session-created success card. */
-function renderCreatedCard(sessionId: string, summary: string, t: Translations): object {
-  return {
-    schema: '2.0',
-    config: { wide_screen_mode: true },
-    header: {
-      title: { tag: 'plain_text', content: t.onboardingCreatedTitle },
-      template: 'green',
-    },
-    body: {
-      elements: [
-        { tag: 'markdown', content: t.onboardingCreatedBody(sessionId, summary) },
-      ],
-    },
-  }
-}
-
 /** Attach success card. */
 function renderAttachedCard(sessionId: string, ownerLabel: string | undefined, t: Translations): object {
   const takeover = ownerLabel === undefined ? '' : t.onboardingTakeover(ownerLabel)
@@ -871,7 +823,7 @@ export interface FeishuOnboardingHandle {
 }
 
 export function startFeishuOnboarding(deps: FeishuOnboardingDeps): FeishuOnboardingHandle {
-  const { bridgeHolder, channel, logger, workspaceRegistry, agentPresets, agentDefaultModel, config, getTranslations, onModelStep, getDirectoryPicker } = deps
+  const { bridgeHolder, channel, logger, workspaceRegistry, agentPresets, config, getTranslations, onModelStep, getDirectoryPicker } = deps
   const cardTopics = deps.cardTopics ?? createCardTopicRegistry()
 
   /** Per-chat in-flight `/new` flow state. */

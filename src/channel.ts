@@ -13,7 +13,7 @@ import { errorText, isTransientNetworkError } from './error-text.ts'
 import { TurnFailureError, renderTurnFailureCard, turnFailureText } from './turn-failure.ts'
 import { chunkText, truncateInline, CARD_TEXT_MAX } from './text-chunk.ts'
 import { sniffImageMime, type ImageMediaTypeId } from './media-sniff.ts'
-import { downloadInboundResource, downloadMessageResource, type ResourceScope } from './feishu-resource.ts'
+import { downloadInboundResource, type ResourceScope } from './feishu-resource.ts'
 import { formatDuration, formatTokenCount } from './format.ts'
 import { conversationKey } from './conversation.ts'
 import { fitImageToLimits } from './image-fit.ts'
@@ -1289,24 +1289,6 @@ export async function startChannel(
         }
       }
     },
-  }
-}
-
-/**
- * Render a reasoning-only card for the two-phase reply pattern.
- * Shown first, then updated with the full reply content.
- */
-function renderReasoningForReply(reasoning: string): object {
-  // Reasoning is a preview only: keep a short window, never the full chain.
-  const displayReasoning = reasoning.length > REASONING_CAP ? reasoning.slice(0, REASONING_CAP) + '\n…(truncated)' : reasoning
-  return {
-    schema: '2.0',
-    config: { wide_screen_mode: true },
-    header: {
-      title: { tag: 'plain_text', content: 'Thinking' },
-      template: 'violet',
-    },
-    body: { elements: [{ tag: 'markdown', content: `\`\`\`\n${displayReasoning}\n\`\`\`` }] },
   }
 }
 

@@ -26,6 +26,7 @@
  * @module @starxer/chatterbox4dsh/feishu-display
  */
 
+import { buttonRow as buttonColumns } from './card-controls.ts'
 import type { DisplayControl, DisplayToggleKey } from './commands.ts'
 import {
   COMPACT_TOOL_ROW_STYLES, DISPLAY_MODES, isCompactToolRowStyle,
@@ -100,40 +101,6 @@ export interface DisplayCardState {
   toolRow: CompactToolRowStyle
   /** Missing on older callers; rendered as the default five seconds. */
   elapsedRefreshSeconds?: number
-}
-
-
-/**
- * Lay short choice buttons out in ONE card row.
- *
- * The same shape `feishu-onboarding.ts` / `feishu-deliver.ts` use for their
- * control rows: `width: 'auto'` columns hug the button, and `flex_mode:
- * 'stretch'` makes Feishu stack the row vertically on a narrow (mobile) screen
- * instead of clipping the labels. One `column_set` is one element, so a row of
- * four choices costs one element instead of four — the card used to be one
- * full-width button per choice, which made it unnecessarily tall (关键坑 58/63).
- */
-function buttonColumns(buttons: readonly object[]): object {
-  return {
-    tag: 'column_set',
-    flex_mode: 'stretch',
-    horizontal_spacing: 'small',
-    columns: buttons.map(button => ({
-      tag: 'column',
-      width: 'auto',
-      vertical_align: 'top',
-      elements: [button],
-    })),
-  }
-}
-
-/** Split choice buttons into rows of at most `size`, one element per row. */
-function buttonRows(buttons: readonly object[], size = 2): object[] {
-  const rows: object[] = []
-  for (let index = 0; index < buttons.length; index += size) {
-    rows.push(buttonColumns(buttons.slice(index, index + size)))
-  }
-  return rows
 }
 
 /**

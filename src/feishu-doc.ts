@@ -993,7 +993,7 @@ function docError(action: string, error: unknown): Error {
 }
 
 /** Read the live channel or explain why the tool cannot run yet. */
-function requireChannel(deps: FeishuDocToolsDeps): LarkChannel {
+export function requireChannel(deps: Pick<FeishuDocToolsDeps, 'channelHolder'>): LarkChannel {
   const channel = deps.channelHolder.current
   if (channel === undefined) {
     throw new Error('dsh-feishu: channel not connected — try again once the Feishu link is up')

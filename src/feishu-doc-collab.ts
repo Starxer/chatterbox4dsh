@@ -30,7 +30,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { LarkChannel } from '@larksuiteoapi/node-sdk'
 import { withLinkTimeout } from './outbound-timeout.ts'
 import { errorText } from './error-text.ts'
-import { parseDocTarget, resolveDoc } from './feishu-doc.ts'
+import { parseDocTarget, requireChannel, resolveDoc } from './feishu-doc.ts'
 import { textElementsFromMarkdown } from './inline-markdown.ts'
 import { TOOL_CAPTION_PARAM } from './tool-caption.ts'
 
@@ -144,15 +144,6 @@ function docError(action: string, error: unknown): Error {
     + 'If this is a permission error, add the app as a collaborator on the document '
     + '(文档「…」→ 分享 → 添加协作者 → 搜索应用) and make sure the app has the docx scopes.',
   )
-}
-
-/** Read the live channel or explain why the tool cannot run yet. */
-function requireChannel(deps: FeishuDocCollabDeps): LarkChannel {
-  const channel = deps.channelHolder.current
-  if (channel === undefined) {
-    throw new Error('dsh-feishu: channel not connected — try again once the Feishu link is up')
-  }
-  return channel
 }
 
 /** Open id → display name, for comment authors. Undefined name is cached too. */

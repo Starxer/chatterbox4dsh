@@ -1,12 +1,5 @@
 /**
- * Number formatting shared by every surface this plugin prints to.
- *
- * These used to be private copies: `formatTokenCount` existed five times and the
- * duration formatter five times, all with the same algorithm. Nothing enforced
- * that they stay equal, and two of them had already drifted (the panel table
- * version zero-pads the seconds and guards non-finite input; the card clock pads
- * without a space). One module means one answer per number, and a change to the
- * wording lands everywhere at once.
+ * Shared number formatting for commands, cards and panels.
  *
  * Not folded in here on purpose:
  *

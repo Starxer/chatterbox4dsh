@@ -78,15 +78,16 @@ function fakeChannel(overrides: Partial<FakeClient> = {}): { channel: LarkChanne
   return { channel: { rawClient: client } as unknown as LarkChannel, client }
 }
 
-function toolsOver(channel: LarkChannel) {
+function toolsOver(channel: LarkChannel | undefined) {
   const fake = fakeCtx()
+  const channelHolder = { current: channel }
   startFeishuDocCollabTools({
     ctx: fake as unknown as Context,
-    channelHolder: { current: channel },
+    channelHolder,
     logger: { warn: vi.fn(), error: vi.fn() },
   })
   const byName = (name: string) => fake.registered.find(tool => tool.name === name)
-  return { comments: byName('feishu_doc_comments'), blocks: byName('feishu_doc_blocks') }
+  return { channelHolder, comments: byName('feishu_doc_comments'), blocks: byName('feishu_doc_blocks') }
 }
 
 function execCtx(): any {
@@ -94,6 +95,16 @@ function execCtx(): any {
 }
 
 describe('feishu_doc_comments', () => {
+  it('checks the live channel on every call, including after reconnection', async () => {
+    const { channelHolder, comments, blocks } = toolsOver(undefined)
+    const args = { description: '测试调用', target: 'doxcnDoc', action: 'list' }
+    for (const tool of [comments!, blocks!]) {
+      await expect(tool.execute(args, execCtx())).rejects.toThrow('dsh-feishu: channel not connected — try again once the Feishu link is up')
+    }
+    channelHolder.current = fakeChannel().channel
+    await expect(comments!.execute(args, execCtx())).resolves.toMatchObject({ document_id: 'doxcnDoc' })
+  })
+
   it('lists comment threads with their replies', async () => {
     const { channel } = fakeChannel()
     const tool = toolsOver(channel).comments!

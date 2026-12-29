@@ -37,6 +37,7 @@
  * @module @starxer/chatterbox4dsh/feishu-deliver
  */
 
+import { buttonRow, cardButton, replyOpts } from './card-controls.ts'
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve, sep } from 'node:path'
@@ -252,40 +253,9 @@ function codeText(path: string): string {
   return path.replace(/[`\r\n]/gu, "'")
 }
 
-/** The topic options for a chat: a topic reply needs its ROOT message id. */
-function replyOpts(chat: DeliverChat): { replyInThread?: boolean; replyTo?: string } {
-  if (chat.threadId === undefined) return {}
-  return { replyInThread: true, ...(chat.rootId === undefined ? {} : { replyTo: chat.rootId }) }
-}
-
 /** Whether topic options would actually target a topic. */
 function hasTopic(opts: { replyInThread?: boolean; replyTo?: string }): boolean {
   return Object.keys(opts).length > 0
-}
-
-/** A plain card button (Card 2.0 only honours `behaviors` — 关键坑 4). */
-function cardButton(label: string, type: 'default' | 'primary', value: object): object {
-  return {
-    tag: 'button',
-    text: { tag: 'plain_text', content: label },
-    type,
-    behaviors: [{ type: 'callback', value }],
-  }
-}
-
-/** Lay two short buttons out side by side, stacking on a narrow screen. */
-function buttonRow(buttons: readonly object[]): object {
-  return {
-    tag: 'column_set',
-    flex_mode: 'stretch',
-    horizontal_spacing: 'small',
-    columns: buttons.map(button => ({
-      tag: 'column',
-      width: 'auto',
-      vertical_align: 'top',
-      elements: [button],
-    })),
-  }
 }
 
 /** The one-line body of a settled confirmation card. */
@@ -383,8 +353,8 @@ export function renderDeliverConfirmCard(entry: DeliverEntry, t: Translations): 
     elements.push({ tag: 'markdown', content: cardText(entry.description) })
   }
   elements.push(buttonRow([
-    cardButton(t.deliverSendButton, 'primary', { p: DELIVER_SEND, token: entry.token }),
-    cardButton(t.deliverCancelButton, 'default', { p: DELIVER_CANCEL, token: entry.token }),
+    cardButton(t.deliverSendButton, { p: DELIVER_SEND, token: entry.token }, 'primary'),
+    cardButton(t.deliverCancelButton, { p: DELIVER_CANCEL, token: entry.token }),
   ]))
   return {
     schema: '2.0',

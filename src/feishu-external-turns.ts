@@ -25,6 +25,7 @@
  * @module @starxer/chatterbox4dsh/feishu-external-turns
  */
 
+import { replyOpts } from './card-controls.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConversationMessage } from './conversation.ts'
 import type { HarnessConversationService } from './harness.ts'
@@ -118,12 +119,6 @@ const ECHO_TEXT_CAP = 2000
 
 /** One content part of a `user/message`, as far as this module reads it. */
 type MessagePart = { type?: unknown; text?: unknown }
-
-/** Topic coordinates for a reply in this chat. */
-function replyOpts(chat: ConversationMessage): { replyInThread?: boolean; replyTo?: string } {
-  if (chat.threadId === undefined) return {}
-  return { replyInThread: true, ...(chat.rootId === undefined ? {} : { replyTo: chat.rootId }) }
-}
 
 /** Topic coordinates in the shape the card-topic registry stores. */
 function topicOf(chat: ConversationMessage): { threadId?: string; rootId?: string } {

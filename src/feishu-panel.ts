@@ -44,7 +44,10 @@
  * @module @starxer/chatterbox4dsh/feishu-panel
  */
 
+import { replyOpts as replyOptsForChat } from './card-controls.ts'
 import type { ConversationMessage } from './conversation.ts'
+
+export { replyOptsForChat }
 
 /** Minimal logger surface. */
 export interface PanelLogger {
@@ -176,19 +179,6 @@ interface ChatSendState {
   inFlight: number
 }
 
-/**
- * Topic reply options for a chat. A topic card must target the topic ROOT
- * message id with `reply_in_thread`; without the root it would land as a new
- * top-level message in the chat (关键坑 25).
- *
- * @param chat - coordinates captured from the session that owns the row.
- * @returns the send options for {@link PanelChannel.send}.
- */
-export function replyOptsForChat(chat: ConversationMessage): { replyInThread?: boolean; replyTo?: string } {
-  return chat.threadId !== undefined
-    ? { replyInThread: true, ...(chat.rootId !== undefined ? { replyTo: chat.rootId } : {}) }
-    : {}
-}
 
 /**
  * Collapse a multi-line producer string into one table-safe cell.
